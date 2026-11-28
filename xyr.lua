@@ -7,29 +7,26 @@ local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 local Library = { Debug = false }
 local Theme = {
-Bg = Color3.fromHex("#040507"),
-Panel = Color3.fromHex("#06080B"),
-Element = Color3.fromHex("#090B0E"),
-ElementHover = Color3.fromHex("#0F1116"),
-Off = Color3.fromHex("#1B2028"),
-Text = Color3.fromHex("#F9FAFD"),
-Sub = Color3.fromHex("#7E8895"),
-Accent = Color3.fromHex("#A9B5D6"),
-Gold = Color3.fromHex("#A3ADBA"),
-Danger = Color3.fromRGB(214, 112, 104),
-Success = Color3.fromHex("#B7D1F4"),
-Warning = Color3.fromHex("#8B94A3"),
-Info = Color3.fromHex("#99A9C5"),
-Border = Color3.fromHex("#8B94A3"),
-Muted = Color3.fromHex("#4A535F"),
+Bg = Color3.fromHex("#030304"),
+Panel = Color3.fromHex("#0A0A0B"),
+Element = Color3.fromHex("#0A0A0B"),
+ElementHover = Color3.fromHex("#121214"),
+Glass = Color3.fromHex("#FFFFFF"),
+Off = Color3.fromHex("#1F2024"),
+Text = Color3.fromHex("#F4F5F7"),
+Sub = Color3.fromHex("#9298A5"),
+Accent = Color3.fromHex("#F4F5F7"),
+Gold = Color3.fromHex("#C9CCD4"),
+Danger = Color3.fromHex("#FF6B6B"),
+Success = Color3.fromHex("#4ADE80"),
+Warning = Color3.fromHex("#F5B452"),
+Info = Color3.fromHex("#8FB4FF"),
+Border = Color3.fromHex("#FFFFFF"),
+Muted = Color3.fromHex("#5C6270"),
 }
 Library.Themes = {
 Nexvyr = {},
-Dark = {
-Bg = Color3.fromRGB(10, 10, 11), Panel = Color3.fromRGB(18, 18, 20), Element = Color3.fromRGB(24, 24, 27),
-ElementHover = Color3.fromRGB(32, 32, 36), Off = Color3.fromRGB(52, 52, 58), Text = Color3.fromRGB(255, 255, 255),
-Sub = Color3.fromRGB(150, 150, 157), Accent = Color3.fromRGB(255, 255, 255), Gold = Color3.fromRGB(200, 200, 205),
-},
+Dark = {},
 Midnight = {
 Bg = Color3.fromRGB(9, 11, 18), Panel = Color3.fromRGB(14, 17, 27), Element = Color3.fromRGB(20, 24, 37),
 ElementHover = Color3.fromRGB(29, 34, 52), Off = Color3.fromRGB(45, 52, 78), Text = Color3.fromRGB(226, 230, 244),
@@ -43,14 +40,20 @@ end
 function Library:AddTheme(name, t)
 Library.Themes[name] = t
 end
+local function PickFont(name, fallback)
+local ok, f = pcall(function()
+return Enum.Font[name]
+end)
+return (ok and f) or fallback
+end
 local Fonts = {
-Title = Enum.Font.Michroma,
-Heading = Enum.Font.Michroma,
-Serif = Enum.Font.Garamond,
-Label = Enum.Font.Jura,
-Body = Enum.Font.Gotham,
-Medium = Enum.Font.GothamMedium,
-Bold = Enum.Font.GothamBold,
+Title = PickFont("BuilderSansExtraBold", Enum.Font.GothamBold),
+Heading = PickFont("BuilderSansBold", Enum.Font.GothamBold),
+Serif = PickFont("BuilderSansBold", Enum.Font.GothamBold),
+Label = PickFont("BuilderSansMedium", Enum.Font.GothamMedium),
+Body = PickFont("BuilderSans", Enum.Font.Gotham),
+Medium = PickFont("BuilderSansMedium", Enum.Font.GothamMedium),
+Bold = PickFont("BuilderSansBold", Enum.Font.GothamBold),
 Mono = Enum.Font.Code,
 }
 Library.Theme = Theme
@@ -127,27 +130,39 @@ return (pcall(fn, tostring(text)))
 end
 return false
 end
+local FILL = { Rest = 0.94, Hover = 0.905, Press = 0.965, Selected = 0.88 }
+local function OnAccent(c)
+local l = 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B
+return l > 0.6 and Color3.fromHex("#0A0A0B") or Color3.new(1, 1, 1)
+end
+local function Tint(holder, color)
+for _, d in ipairs(holder:GetDescendants()) do
+if d:IsA("ImageLabel") then
+d.ImageColor3 = color
+elseif d:IsA("Frame") then
+d.BackgroundColor3 = color
+end
+end
+end
 local function Hover(btn, base, over)
+local num = type(base) == "number"
 btn.MouseEnter:Connect(function()
-Tween(btn, 0.15, { BackgroundColor3 = over })
+Tween(btn, 0.12, num and { BackgroundTransparency = over } or { BackgroundColor3 = over })
 end)
 btn.MouseLeave:Connect(function()
-Tween(btn, 0.15, { BackgroundColor3 = base })
+Tween(btn, 0.18, num and { BackgroundTransparency = base } or { BackgroundColor3 = base })
 end)
 end
 local function HoverEl(target, bg, base, over)
-local st = bg:FindFirstChildOfClass("UIStroke")
-target.MouseEnter:Connect(function()
-Tween(bg, 0.15, { BackgroundColor3 = over })
-if st then
-Tween(st, 0.15, { Transparency = 0.8 })
+if typeof(base) == "Color3" and base == Theme.Element then
+base, over = FILL.Rest, FILL.Hover
 end
+local num = type(base) == "number"
+target.MouseEnter:Connect(function()
+Tween(bg, 0.12, num and { BackgroundTransparency = over } or { BackgroundColor3 = over })
 end)
 target.MouseLeave:Connect(function()
-Tween(bg, 0.2, { BackgroundColor3 = base })
-if st then
-Tween(st, 0.2, { Transparency = 0.92 })
-end
+Tween(bg, 0.2, num and { BackgroundTransparency = base } or { BackgroundColor3 = base })
 end)
 end
 local function SinkOn()
@@ -309,7 +324,7 @@ end
 local TopCfg = cfg.Topbar or {}
 local TopH = TopCfg.Height or 44
 local MacBtns = TopCfg.ButtonsType == "Mac"
-local ER = cfg.ElementsRadius or 12
+local ER = cfg.ElementsRadius or 8
 local TitleText = cfg.Title or "NEXVYRHUB"
 local AuthorText = cfg.Author
 if AuthorText == nil then
@@ -465,61 +480,33 @@ Active = true,
 ZIndex = 1,
 Parent = Root,
 })
-Corner(Main, cfg.Radius or 16)
+Corner(Main, cfg.Radius or 8)
 local MainStroke = New("UIStroke", {
-Color = Theme.Text,
-Thickness = 1.2,
-Transparency = 0,
+Color = Theme.Border,
+Thickness = 1,
+Transparency = 0.86,
 ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 Parent = Main,
 })
-local MainStrokeGradient = New("UIGradient", {
-Rotation = 45,
-Color = ColorSequence.new({
-ColorSequenceKeypoint.new(0, Theme.Off),
-ColorSequenceKeypoint.new(0.5, Theme.Border),
-ColorSequenceKeypoint.new(1, Theme.Off),
-}),
-Transparency = NumberSequence.new({
-NumberSequenceKeypoint.new(0, 0.45),
-NumberSequenceKeypoint.new(0.35, 0.92),
-NumberSequenceKeypoint.new(0.65, 0.94),
-NumberSequenceKeypoint.new(1, 0.55),
-}),
-Parent = MainStroke,
-})
-TweenService:Create(
-MainStrokeGradient,
-TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, 0),
-{ Rotation = 405 }
-):Play()
 if cfg.Ambient ~= false then
-local Ambient = New("Frame", {
-Name = "Ambient",
+New("Frame", {
+Name = "Mica",
 Size = UDim2.fromScale(1, 1),
-BackgroundTransparency = 1,
-ClipsDescendants = true,
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = 0.93,
+BorderSizePixel = 0,
 ZIndex = 0,
 Parent = Main,
+}, {
+New("UIGradient", {
+Rotation = 115,
+Transparency = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 0),
+NumberSequenceKeypoint.new(0.45, 0.65),
+NumberSequenceKeypoint.new(1, 1),
+}),
+}),
 })
-local function Glow(cx, cy, color, dia, strength)
-local layers = 40
-local tr = 1 - strength / layers
-for k = 0, layers - 1 do
-local d = dia * math.sqrt(1 - k / layers)
-New("Frame", {
-AnchorPoint = Vector2.new(0.5, 0.5),
-Position = UDim2.fromScale(cx, cy),
-Size = UDim2.fromOffset(d, d),
-BackgroundColor3 = color,
-BackgroundTransparency = tr,
-BorderSizePixel = 0,
-Parent = Ambient,
-}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-end
-end
-Glow(0.08, 1.1, Theme.Off, 560, 0.5)
-Glow(0.98, -0.1, Theme.Off, 420, 0.34)
 end
 local Bar = New("TextButton", {
 Name = "DragBar",
@@ -563,6 +550,7 @@ local TitleRow = New("Frame", {
 BackgroundTransparency = 1,
 Position = UDim2.fromOffset(16, 6),
 Size = UDim2.new(1, -140, 0, 18),
+ClipsDescendants = true,
 Parent = Top,
 })
 New("UIListLayout", {
@@ -663,12 +651,12 @@ BorderSizePixel = 0,
 LayoutOrder = order,
 Parent = Ctrls,
 })
-Corner(b, 8)
+Corner(b, 6)
 local holder = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = b })
 BuildIcon(holder, kind)
 b.MouseEnter:Connect(function()
 b.BackgroundColor3 = hoverColor or Theme.Text
-Tween(b, 0.15, { BackgroundTransparency = hoverTr or 0.88 })
+Tween(b, 0.15, { BackgroundTransparency = hoverTr or FILL.Hover })
 end)
 b.MouseLeave:Connect(function()
 Tween(b, 0.15, { BackgroundTransparency = 1 })
@@ -705,7 +693,7 @@ MaxHolder = New("Frame", { Visible = false, Parent = Top })
 else
 BtnMin = CtrlButton(1, "min")
 BtnMax, MaxHolder = CtrlButton(2, "max")
-BtnClose = CtrlButton(3, "close", Theme.Danger, 0.7)
+BtnClose = CtrlButton(3, "close", Color3.fromHex("#C42B1C"), 0.05)
 end
 local tagCount = 0
 function Window:Tag(c)
@@ -753,6 +741,14 @@ Size = UDim2.new(1, 0, 1, -TopH),
 BackgroundTransparency = 1,
 Parent = Main,
 })
+New("Frame", {
+Name = "SidePane",
+Size = UDim2.new(0, SIDEBAR, 1, 0),
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = 0.972,
+BorderSizePixel = 0,
+Parent = Body,
+})
 local TabList = New("ScrollingFrame", {
 Size = UDim2.new(0, SIDEBAR, 1, 0),
 BackgroundTransparency = 1,
@@ -769,7 +765,7 @@ PaddingLeft = UDim.new(0, 8),
 PaddingRight = UDim.new(0, 8),
 Parent = TabList,
 })
-New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = TabList })
+New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = TabList })
 New("Frame", {
 Position = UDim2.fromOffset(SIDEBAR, 0),
 Size = UDim2.new(0, 1, 1, 0),
@@ -980,6 +976,38 @@ Parent = Float,
 Corner(FloatDot, 100)
 end
 local FLOAT = 54
+task.spawn(function()
+if not HasFloatImage then
+return
+end
+pcall(function()
+game:GetService("ContentProvider"):PreloadAsync({ Float })
+end)
+local t0 = os.clock()
+while not Window.Destroyed and os.clock() - t0 < 6 do
+local okL, loaded = pcall(function()
+return Float.IsLoaded
+end)
+if okL and loaded then
+return
+end
+task.wait(0.25)
+end
+if Window.Destroyed then
+return
+end
+FloatIcon.Visible = true
+if FloatDot then
+FloatDot.Visible = true
+end
+HasFloatImage = false
+if Float.Visible then
+FloatIcon.ImageTransparency = 0
+if FloatDot then
+FloatDot.BackgroundTransparency = 0
+end
+end
+end)
 local function ShowFloat()
 Float.Visible = true
 Float.Size = UDim2.fromOffset(0, 0)
@@ -991,7 +1019,7 @@ Size = UDim2.fromOffset(FLOAT, FLOAT),
 ImageTransparency = HasFloatImage and 0 or 1,
 BackgroundTransparency = 0,
 }, Enum.EasingStyle.Back)
-Tween(FloatStroke, 0.4, { Transparency = 0.25 }, Enum.EasingStyle.Back)
+Tween(FloatStroke, 0.4, { Transparency = 0.78 }, Enum.EasingStyle.Back)
 if not HasFloatImage then
 if FloatIcon.Visible then
 FloatIcon.ImageTransparency = 1
@@ -1209,7 +1237,7 @@ GroupTransparency = 1,
 ZIndex = 101,
 Parent = Overlay,
 })
-Corner(D, 14)
+Corner(D, 8)
 Stroke(D, 0.85)
 New("UIPadding", {
 PaddingTop = UDim.new(0, 16),
@@ -1268,23 +1296,30 @@ Parent = rowF,
 })
 local n = #btns
 for i, b in ipairs(btns) do
-local base = b.Primary and Theme.Text or Color3.fromHex("#14171D")
-local over = b.Primary and Color3.fromHex("#E0E6F5") or Color3.fromHex("#1B2028")
+local primary = b.Primary == true
+local base = primary and Theme.Accent or Theme.Glass
 local bt = New("TextButton", {
 Text = b.Title or "OK",
 AutoButtonColor = false,
 Size = UDim2.new(1 / n, -(8 * (n - 1)) / n, 1, 0),
 BackgroundColor3 = base,
+BackgroundTransparency = primary and 0 or FILL.Rest,
 BorderSizePixel = 0,
 Font = Fonts.Bold,
-TextSize = 15,
-TextColor3 = b.Primary and Theme.Bg or Theme.Text,
+TextSize = 14,
+TextColor3 = primary and OnAccent(Theme.Accent) or Theme.Text,
+TextTruncate = Enum.TextTruncate.AtEnd,
 LayoutOrder = i,
 ZIndex = 102,
 Parent = rowF,
 })
-Corner(bt, 9)
-Hover(bt, base, over)
+Corner(bt, 6)
+New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = bt })
+if primary then
+Hover(bt, Theme.Accent, Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.12))
+else
+Hover(bt, FILL.Rest, FILL.Hover)
+end
 bt.MouseButton1Click:Connect(function()
 CloseDialog()
 Safe(b.Callback)
@@ -1565,7 +1600,8 @@ local function ElementBase(tab, cfg, rightW, class, noLead)
 tab._order = tab._order + 1
 local f = New(class or "Frame", {
 Name = cfg.Title or "Element",
-BackgroundColor3 = Theme.Element,
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = FILL.Rest,
 BorderSizePixel = 0,
 Size = UDim2.new(1, 0, 0, 0),
 AutomaticSize = Enum.AutomaticSize.Y,
@@ -1578,11 +1614,6 @@ f.AutoButtonColor = false
 end
 Corner(f, ER)
 Stroke(f, 0.92)
-New("UIGradient", {
-Rotation = 90,
-Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromHex("#C9D0DD")),
-Parent = f,
-})
 New("UIPadding", {
 PaddingTop = UDim.new(0, 12),
 PaddingBottom = UDim.new(0, 12),
@@ -1630,7 +1661,7 @@ Size = UDim2.new(1, 0, 0, 0),
 AutomaticSize = Enum.AutomaticSize.Y,
 Text = cfg.Title or "",
 Font = Fonts.Medium,
-TextSize = 16,
+TextSize = 15,
 TextColor3 = Theme.Text,
 TextXAlignment = Enum.TextXAlignment.Left,
 TextWrapped = true,
@@ -1644,7 +1675,7 @@ AutomaticSize = Enum.AutomaticSize.Y,
 Text = cfg.Desc or "",
 Visible = (cfg.Desc ~= nil and cfg.Desc ~= ""),
 Font = Fonts.Body,
-TextSize = 14,
+TextSize = 13,
 TextColor3 = Theme.Sub,
 TextXAlignment = Enum.TextXAlignment.Left,
 TextWrapped = true,
@@ -1664,7 +1695,7 @@ end
 function obj:SetVisible(v)
 wrap.Visible = v and true or false
 end
-local saved
+local saved, restT
 function obj:Lock(v)
 if v == nil then
 v = true
@@ -1687,7 +1718,8 @@ grab(wrap)
 for _, d in ipairs(wrap:GetDescendants()) do
 grab(d)
 end
-Tween(wrap, 0.2, { BackgroundTransparency = 0.45 })
+restT = wrap.BackgroundTransparency
+Tween(wrap, 0.2, { BackgroundTransparency = restT + (1 - restT) * 0.5 })
 title.TextTransparency = 0.5
 desc.TextTransparency = 0.5
 elseif saved then
@@ -1701,7 +1733,7 @@ end
 end
 end
 saved = nil
-Tween(wrap, 0.2, { BackgroundTransparency = 0 })
+Tween(wrap, 0.2, { BackgroundTransparency = restT or FILL.Rest })
 title.TextTransparency = 0
 desc.TextTransparency = 0
 end
@@ -1715,9 +1747,9 @@ if st then
 st.Transparency = 0.1
 Tween(st, 0.9, { Transparency = 0.92 })
 end
-local base = wrap.BackgroundColor3
-wrap.BackgroundColor3 = Color3.fromHex("#242730")
-Tween(wrap, 0.9, { BackgroundColor3 = base })
+local baseT = wrap.BackgroundTransparency
+wrap.BackgroundTransparency = math.max(0, baseT - 0.12)
+Tween(wrap, 0.9, { BackgroundTransparency = baseT })
 end
 function obj:Destroy()
 wrap:Destroy()
@@ -1839,10 +1871,19 @@ self._order = self._order + 1
 local d = New("Frame", {
 Size = UDim2.new(1, 0, 0, 1),
 BackgroundColor3 = Theme.Text,
-BackgroundTransparency = 0.92,
+BackgroundTransparency = 0.88,
 BorderSizePixel = 0,
 LayoutOrder = self._order,
 Parent = self.Page,
+}, {
+New("UIGradient", {
+Transparency = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 1),
+NumberSequenceKeypoint.new(0.12, 0),
+NumberSequenceKeypoint.new(0.88, 0),
+NumberSequenceKeypoint.new(1, 1),
+}),
+}),
 })
 return { Destroy = function() d:Destroy() end }
 end
@@ -1930,7 +1971,7 @@ Parent = rowB,
 Corner(bt, 8)
 Stroke(bt, 0.9)
 New("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = bt })
-Hover(bt, Theme.Bg, Color3.fromHex("#14171D"))
+Hover(bt, Theme.Bg, Theme.ElementHover)
 bt.MouseButton1Click:Connect(function()
 Safe(b.Callback)
 end)
@@ -1942,18 +1983,23 @@ function Tab:Button(cfg)
 cfg = cfg or {}
 local primary = cfg.Variant == "Primary"
 local f, title, desc, row, bg, wrap = ElementBase(self, cfg, (cfg.Icon and 26 or 0) + (cfg.Key ~= nil and 76 or 0), "TextButton", true)
-local base, over, press = Theme.Element, Theme.ElementHover, Color3.fromHex("#242730")
+local base, over, press = Theme.Element, Theme.ElementHover, FILL.Press
+local mode = "glass"
 if primary then
-base, over, press = Theme.Text, Color3.fromHex("#E0E6F5"), Color3.fromHex("#A9BBD9")
+mode = "solid"
+base = Theme.Accent
+over = Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.12)
+press = Theme.Accent:Lerp(Color3.new(0, 0, 0), 0.18)
 bg.BackgroundColor3 = base
-title.TextColor3 = Theme.Bg
-desc.TextColor3 = Color3.fromHex("#4A535F")
-end
-if cfg.Color and not primary then
-base = cfg.Color
-over = cfg.Color:Lerp(Color3.fromRGB(255, 255, 255), 0.15)
-press = cfg.Color:Lerp(Color3.fromRGB(0, 0, 0), 0.2)
-bg.BackgroundColor3 = base
+bg.BackgroundTransparency = 0
+local fg = OnAccent(base)
+title.TextColor3 = fg
+desc.TextColor3 = fg:Lerp(base, 0.35)
+elseif cfg.Color then
+mode = "tint"
+bg.BackgroundColor3 = cfg.Color
+bg.BackgroundTransparency = 0.62
+base, over, press = 0.62, 0.45, 0.72
 end
 if cfg.Justify == "Center" then
 title.TextXAlignment = Enum.TextXAlignment.Center
@@ -1972,7 +2018,7 @@ BackgroundTransparency = 1,
 AnchorPoint = Vector2.new(0.5, 0.5),
 Position = UDim2.fromScale(0.5, 0.5),
 Size = UDim2.fromOffset(16, 16),
-ImageColor3 = cfg.IconColor or (primary and Theme.Bg or Theme.Sub),
+ImageColor3 = cfg.IconColor or (primary and OnAccent(Theme.Accent) or Theme.Sub),
 Parent = ih,
 })
 if not ApplyIcon(ic, cfg.Icon) then
@@ -1981,8 +2027,14 @@ end
 end
 HoverEl(f, bg, base, over)
 local function trigger()
+if mode == "solid" then
 bg.BackgroundColor3 = press
 Tween(bg, 0.3, { BackgroundColor3 = over })
+else
+local o = (mode == "tint") and over or FILL.Hover
+bg.BackgroundTransparency = press
+Tween(bg, 0.3, { BackgroundTransparency = o })
+end
 Safe(cfg.Callback)
 end
 f.MouseButton1Click:Connect(trigger)
@@ -1999,6 +2051,7 @@ BorderSizePixel = 0,
 Font = Fonts.Medium,
 TextSize = 12,
 TextColor3 = Theme.Text,
+TextTruncate = Enum.TextTruncate.AtEnd,
 Text = "",
 Parent = row,
 })
@@ -2079,7 +2132,7 @@ Corner(cb, 8)
 Stroke(cb, 0.9)
 local ch = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = cb })
 BuildIcon(ch, "copy", 13)
-Hover(cb, Theme.Bg, Color3.fromHex("#14171D"))
+Hover(cb, Theme.Bg, Theme.ElementHover)
 local box = New("Frame", {
 BackgroundColor3 = Color3.fromHex("#030406"),
 BorderSizePixel = 0,
@@ -2134,7 +2187,7 @@ end
 function Tab:Toggle(cfg)
 cfg = cfg or {}
 local checkbox = cfg.Type == "Checkbox"
-local f, title, desc, row, bg, wrap = ElementBase(self, cfg, (checkbox and 20 or 32) + (cfg.Key ~= nil and 82 or 0), "TextButton")
+local f, title, desc, row, bg, wrap = ElementBase(self, cfg, (checkbox and 20 or 44) + (cfg.Key ~= nil and 82 or 0), "TextButton")
 local state = (cfg.Value == true) or (cfg.Default == true)
 local obj = {}
 local render
@@ -2151,13 +2204,7 @@ Corner(box, 4)
 local bst = Stroke(box, 0.7, 1.4)
 local ch = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = box })
 BuildIcon(ch, "check", 10)
-for _, d in ipairs(ch:GetDescendants()) do
-if d:IsA("ImageLabel") then
-d.ImageColor3 = Theme.Bg
-elseif d:IsA("Frame") then
-d.BackgroundColor3 = Theme.Bg
-end
-end
+Tint(ch, OnAccent(Theme.Accent))
 ch.Visible = false
 render = function(anim)
 local t = anim and 0.2 or 0
@@ -2169,17 +2216,17 @@ else
 local track = New("Frame", {
 AnchorPoint = Vector2.new(1, 0.5),
 Position = UDim2.new(1, 0, 0.5, 0),
-Size = UDim2.fromOffset(30, 16),
+Size = UDim2.fromOffset(40, 20),
 BackgroundColor3 = Theme.Off,
 BorderSizePixel = 0,
 Parent = row,
 })
-Corner(track, 8)
+Corner(track, 10)
 local knob = New("Frame", {
 AnchorPoint = Vector2.new(0, 0.5),
-Position = UDim2.new(0, 2, 0.5, 0),
-Size = UDim2.fromOffset(11, 11),
-BackgroundColor3 = Color3.fromHex("#8B94A3"),
+Position = UDim2.new(0, 4, 0.5, 0),
+Size = UDim2.fromOffset(12, 12),
+BackgroundColor3 = Theme.Sub,
 BorderSizePixel = 0,
 Parent = track,
 })
@@ -2187,12 +2234,12 @@ Corner(knob, 6)
 local pressed = false
 render = function(anim)
 local t = anim and 0.22 or 0
-local w = pressed and 14 or 11
+local w = pressed and 15 or 12
 Tween(track, t, { BackgroundColor3 = state and Theme.Accent or Theme.Off })
 Tween(knob, t, {
-Size = UDim2.fromOffset(w, 11),
-Position = state and UDim2.new(0, 28 - w, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-BackgroundColor3 = state and Theme.Bg or Color3.fromHex("#8B94A3"),
+Size = UDim2.fromOffset(w, 12),
+Position = state and UDim2.new(0, 36 - w, 0.5, 0) or UDim2.new(0, 4, 0.5, 0),
+BackgroundColor3 = state and OnAccent(Theme.Accent) or Theme.Sub,
 }, Enum.EasingStyle.Back)
 end
 f.MouseButton1Down:Connect(function()
@@ -2213,7 +2260,7 @@ local key = ToKey(cfg.Key)
 local listening = false
 local kb = New("TextButton", {
 AnchorPoint = Vector2.new(1, 0.5),
-Position = UDim2.new(1, checkbox and -26 or -40, 0.5, 0),
+Position = UDim2.new(1, checkbox and -26 or -52, 0.5, 0),
 Size = UDim2.fromOffset(72, 26),
 AutoButtonColor = false,
 BackgroundColor3 = Theme.Bg,
@@ -2221,6 +2268,7 @@ BorderSizePixel = 0,
 Font = Fonts.Medium,
 TextSize = 12,
 TextColor3 = Theme.Text,
+TextTruncate = Enum.TextTruncate.AtEnd,
 Text = "",
 Parent = row,
 })
@@ -2284,6 +2332,7 @@ Font = Fonts.Medium,
 TextSize = 13,
 TextColor3 = Theme.Sub,
 TextXAlignment = Enum.TextXAlignment.Right,
+TextTruncate = Enum.TextTruncate.AtEnd,
 Parent = row,
 })
 local hit = New("TextButton", {
@@ -2323,17 +2372,21 @@ Corner(knob, 100)
 local bubble = New("Frame", {
 AnchorPoint = Vector2.new(0.5, 1),
 Position = UDim2.new(0.5, 0, 0, -8),
-Size = UDim2.fromOffset(40, 18),
+Size = UDim2.fromOffset(0, 18),
+AutomaticSize = Enum.AutomaticSize.X,
 BackgroundColor3 = Theme.Text,
 BackgroundTransparency = 1,
 BorderSizePixel = 0,
 ZIndex = 4,
 Parent = knob,
 })
+New("UISizeConstraint", { MinSize = Vector2.new(36, 18), Parent = bubble })
+New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), Parent = bubble })
 Corner(bubble, 6)
 local bubbleText = New("TextLabel", {
 BackgroundTransparency = 1,
-Size = UDim2.fromScale(1, 1),
+Size = UDim2.new(0, 0, 1, 0),
+AutomaticSize = Enum.AutomaticSize.X,
 Font = Fonts.Bold,
 TextSize = 10,
 TextColor3 = Theme.Bg,
@@ -2500,6 +2553,7 @@ BorderSizePixel = 0,
 Font = Fonts.Medium,
 TextSize = 13,
 TextColor3 = Theme.Text,
+TextTruncate = Enum.TextTruncate.AtEnd,
 Text = "",
 Parent = row,
 })
@@ -2609,7 +2663,7 @@ local list = New("ScrollingFrame", {
 Size = UDim2.new(1, 0, 0, 0),
 BackgroundTransparency = 1,
 BorderSizePixel = 0,
-ScrollBarThickness = 2,
+ScrollBarThickness = 0,
 ScrollBarImageColor3 = Theme.Text,
 CanvasSize = UDim2.new(),
 AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -2671,23 +2725,27 @@ local b = New("TextButton", {
 Text = tostring(v),
 AutoButtonColor = false,
 Size = UDim2.new(1, -4, 0, 30),
-BackgroundColor3 = on and Color3.fromHex("#1B2028") or Theme.Bg,
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = on and FILL.Selected or 1,
 BorderSizePixel = 0,
 Font = on and Fonts.Bold or Fonts.Body,
 TextSize = 14,
 TextColor3 = on and Theme.Text or Theme.Sub,
+TextXAlignment = Enum.TextXAlignment.Left,
+TextTruncate = Enum.TextTruncate.AtEnd,
 LayoutOrder = idx,
 Parent = list,
 })
-Corner(b, 7)
+Corner(b, 6)
+New("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), Parent = b })
 b.MouseEnter:Connect(function()
 if not selected[v] then
-Tween(b, 0.12, { BackgroundColor3 = Color3.fromHex("#14171D") })
+Tween(b, 0.12, { BackgroundTransparency = FILL.Hover })
 end
 end)
 b.MouseLeave:Connect(function()
 if not selected[v] then
-Tween(b, 0.12, { BackgroundColor3 = Theme.Bg })
+Tween(b, 0.12, { BackgroundTransparency = 1 })
 end
 end)
 b.MouseButton1Click:Connect(function()
@@ -2969,7 +3027,8 @@ elseif type(cfg.AspectRatio) == "number" then
 ratio = cfg.AspectRatio
 end
 local img = New("ImageLabel", {
-BackgroundColor3 = Theme.Element,
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = FILL.Rest,
 BorderSizePixel = 0,
 Size = UDim2.new(1, 0, 0, 120),
 Image = cfg.Image or "",
@@ -3013,7 +3072,8 @@ Parent = wrap,
 })
 local hbg = New("Frame", {
 Size = UDim2.fromScale(1, 1),
-BackgroundColor3 = Theme.Element,
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = FILL.Rest,
 BorderSizePixel = 0,
 ZIndex = 0,
 Parent = head,
@@ -3042,9 +3102,10 @@ Position = UDim2.new(0, hasIcon and 36 or 12, 0, 0),
 Size = UDim2.new(1, -(hasIcon and 64 or 40), 1, 0),
 Text = cfg.Title or "Grupo",
 Font = Fonts.Medium,
-TextSize = 16,
+TextSize = 15,
 TextColor3 = Theme.Text,
 TextXAlignment = Enum.TextXAlignment.Left,
+TextTruncate = Enum.TextTruncate.AtEnd,
 Parent = head,
 })
 local chevH = New("Frame", {
@@ -3088,7 +3149,7 @@ content.Size = UDim2.new(1, 0, 0, 0)
 content.ClipsDescendants = true
 content.Visible = true
 task.wait()
-Tween(content, 0.28, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y) })
+Tween(content, 0.28, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y / math.max(UIS.Scale, 0.01)) })
 task.delay(0.3, function()
 content.AutomaticSize = Enum.AutomaticSize.Y
 content.Size = UDim2.new(1, 0, 0, 0)
@@ -3096,7 +3157,7 @@ content.ClipsDescendants = false
 busyG = false
 end)
 else
-local hgt = content.AbsoluteSize.Y
+local hgt = content.AbsoluteSize.Y / math.max(UIS.Scale, 0.01)
 content.AutomaticSize = Enum.AutomaticSize.None
 content.Size = UDim2.new(1, 0, 0, hgt)
 content.ClipsDescendants = true
@@ -3125,100 +3186,83 @@ end
 return G
 end
 end
-local function CreateTab(cfg)
+local function CreateTab(cfg, container, nextOrder)
+container = container or TabList
+nextOrder = nextOrder or NextOrder
 cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
 local Tab = { _order = 0, Selected = false, Locked = cfg.Locked == true }
+local hasDesc = type(cfg.Desc) == "string" and cfg.Desc ~= ""
 local btn = New("TextButton", {
 Name = cfg.Title or "Tab",
 Text = "",
 AutoButtonColor = false,
 BackgroundTransparency = 1,
 BorderSizePixel = 0,
-Size = UDim2.new(1, 0, 0, cfg.Desc and 54 or 42),
-LayoutOrder = NextOrder(),
-Parent = TabList,
+Size = UDim2.new(1, 0, 0, hasDesc and 50 or 38),
+LayoutOrder = nextOrder(),
+Parent = container,
 })
 local TabBg = New("Frame", {
 Size = UDim2.fromScale(1, 1),
-BackgroundColor3 = Theme.ElementHover,
+BackgroundColor3 = Theme.Glass,
 BackgroundTransparency = 1,
 BorderSizePixel = 0,
 ZIndex = 0,
 Parent = btn,
 })
-Corner(TabBg, 10)
-local TabStroke = New("UIStroke", {
-Color = Theme.Border,
-Transparency = 1,
-Thickness = 1,
-ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+Corner(TabBg, 6)
+New("UIGradient", {
+Rotation = 0,
+Transparency = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 0),
+NumberSequenceKeypoint.new(0.6, 0.3),
+NumberSequenceKeypoint.new(1, 0.8),
+}),
 Parent = TabBg,
 })
-local Ind = New("Frame", {
-AnchorPoint = Vector2.new(0, 0.5),
-Position = UDim2.new(0, 2, 0.5, 0),
-Size = UDim2.fromOffset(3, 0),
-BackgroundColor3 = Theme.Gold,
-BackgroundTransparency = 1,
-BorderSizePixel = 0,
-ZIndex = 2,
-Parent = btn,
-})
-Corner(Ind, 2)
-local chip, iconImg
+local iconImg
 local hasIcon = false
 if cfg.Icon then
-chip = New("Frame", {
-AnchorPoint = Vector2.new(0, 0.5),
-Position = UDim2.new(0, 12, 0.5, 0),
-Size = UDim2.fromOffset(28, 28),
-BackgroundColor3 = Theme.Text,
-BackgroundTransparency = 1,
-BorderSizePixel = 0,
-ZIndex = 2,
-Parent = btn,
-})
-Corner(chip, 9)
 iconImg = New("ImageLabel", {
 BackgroundTransparency = 1,
-AnchorPoint = Vector2.new(0.5, 0.5),
-Position = UDim2.fromScale(0.5, 0.5),
+AnchorPoint = Vector2.new(0, 0.5),
+Position = UDim2.new(0, 12, 0.5, 0),
 Size = UDim2.fromOffset(18, 18),
 ImageColor3 = Theme.Sub,
 ZIndex = 2,
-Parent = chip,
+Parent = btn,
 })
 if ApplyIcon(iconImg, cfg.Icon) then
 hasIcon = true
 else
-chip:Destroy()
-chip, iconImg = nil, nil
+iconImg:Destroy()
+iconImg = nil
 end
 end
-local labelX = hasIcon and 52 or 18
-local labelY = cfg.Desc and 8 or 0
+local labelX = hasIcon and 42 or 14
 local label = New("TextLabel", {
 BackgroundTransparency = 1,
-Position = UDim2.new(0, labelX, 0, labelY),
-Size = UDim2.new(1, -(labelX + 8), 0, cfg.Desc and 20 or 42),
+Position = UDim2.new(0, labelX, 0, hasDesc and 7 or 0),
+Size = UDim2.new(1, -(labelX + 10), 0, hasDesc and 20 or 38),
 Text = cfg.Title or "Tab",
 Font = Fonts.Medium,
-TextSize = 15,
+TextSize = 14,
 TextColor3 = Theme.Sub,
 TextXAlignment = Enum.TextXAlignment.Left,
 TextTruncate = Enum.TextTruncate.AtEnd,
 ZIndex = 2,
 Parent = btn,
 })
-if cfg.Desc then
-New("TextLabel", {
+local descLabel
+if hasDesc then
+descLabel = New("TextLabel", {
 BackgroundTransparency = 1,
-Position = UDim2.new(0, labelX, 0, 28),
-Size = UDim2.new(1, -(labelX + 8), 0, 16),
+Position = UDim2.new(0, labelX, 0, 27),
+Size = UDim2.new(1, -(labelX + 10), 0, 16),
 Text = cfg.Desc,
 Font = Fonts.Body,
 TextSize = 12,
-TextColor3 = Theme.Sub,
+TextColor3 = Theme.Muted,
 TextXAlignment = Enum.TextXAlignment.Left,
 TextTruncate = Enum.TextTruncate.AtEnd,
 ZIndex = 2,
@@ -3230,9 +3274,9 @@ Name = cfg.Title or "Page",
 Size = UDim2.fromScale(1, 1),
 BackgroundTransparency = 1,
 BorderSizePixel = 0,
-ScrollBarThickness = 2,
+ScrollBarThickness = cfg.ScrollBar and 3 or 0,
 ScrollBarImageColor3 = Theme.Text,
-ScrollBarImageTransparency = 0.6,
+ScrollBarImageTransparency = 0.7,
 CanvasSize = UDim2.new(),
 AutomaticCanvasSize = Enum.AutomaticSize.Y,
 Visible = false,
@@ -3252,10 +3296,11 @@ New("TextLabel", {
 BackgroundTransparency = 1,
 Size = UDim2.new(1, 0, 0, 30),
 Text = cfg.Title or "",
-Font = Fonts.Serif,
-TextSize = 26,
+Font = Fonts.Heading,
+TextSize = 24,
 TextColor3 = Theme.Text,
 TextXAlignment = Enum.TextXAlignment.Left,
+TextTruncate = Enum.TextTruncate.AtEnd,
 LayoutOrder = Tab._order,
 Parent = Page,
 })
@@ -3267,17 +3312,17 @@ if self.Selected then
 return
 end
 self.Selected = true
-Tween(TabBg, 0.25, { BackgroundTransparency = 0 })
-Tween(TabStroke, 0.25, { Transparency = 0.5 })
-Tween(Ind, 0.3, { Size = UDim2.fromOffset(3, 16), BackgroundTransparency = 0 }, Enum.EasingStyle.Back)
-Tween(label, 0.2, { TextColor3 = Theme.Text, Position = UDim2.new(0, labelX, 0, labelY) })
-if chip then
-Tween(chip, 0.25, { BackgroundTransparency = 0.86 })
+Tween(TabBg, 0.25, { BackgroundTransparency = FILL.Selected })
+Tween(label, 0.2, { TextColor3 = Theme.Text })
+if descLabel then
+Tween(descLabel, 0.2, { TextColor3 = Theme.Sub })
+end
+if iconImg then
 Tween(iconImg, 0.2, { ImageColor3 = Theme.Text })
 end
-Page.Position = UDim2.fromOffset(0, 18)
+Page.Position = UDim2.fromOffset(0, 14)
 Page.Visible = true
-Tween(Page, 0.5, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Exponential)
+Tween(Page, 0.4, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Exponential)
 end
 function Tab:_Deselect()
 if not self.Selected then
@@ -3285,11 +3330,11 @@ return
 end
 self.Selected = false
 Tween(TabBg, 0.2, { BackgroundTransparency = 1 })
-Tween(TabStroke, 0.2, { Transparency = 1 })
-Tween(Ind, 0.2, { Size = UDim2.fromOffset(3, 0), BackgroundTransparency = 1 })
 Tween(label, 0.2, { TextColor3 = Theme.Sub })
-if chip then
-Tween(chip, 0.2, { BackgroundTransparency = 1 })
+if descLabel then
+Tween(descLabel, 0.2, { TextColor3 = Theme.Muted })
+end
+if iconImg then
 Tween(iconImg, 0.2, { ImageColor3 = Theme.Sub })
 end
 Page.Visible = false
@@ -3298,39 +3343,66 @@ function Tab:Select()
 SelectTab(self)
 end
 function Tab:SetTitle(t)
-label.Text = t
+label.Text = t or ""
+end
+function Tab:SetVisible(v)
+btn.Visible = v ~= false
 end
 function Tab:Lock()
 Tab.Locked = true
 Tween(label, 0.2, { TextTransparency = 0.55 })
+if iconImg then
+Tween(iconImg, 0.2, { ImageTransparency = 0.55 })
+end
 end
 function Tab:Unlock()
 Tab.Locked = false
 Tween(label, 0.2, { TextTransparency = 0 })
+if iconImg then
+Tween(iconImg, 0.2, { ImageTransparency = 0 })
+end
 end
 function Tab:Destroy()
+local idx
 for i, t in ipairs(Window.Tabs) do
 if t == Tab then
-table.remove(Window.Tabs, i)
+idx = i
 break
 end
 end
+if idx then
+table.remove(Window.Tabs, idx)
+end
+local wasSelected = Tab.Selected
 btn:Destroy()
 Page:Destroy()
+if wasSelected and #Window.Tabs > 0 then
+SelectTab(Window.Tabs[math.min(idx or 1, #Window.Tabs)])
+end
 end
 btn.MouseEnter:Connect(function()
-if not Tab.Selected then
-Tween(TabBg, 0.15, { BackgroundTransparency = 0.6 })
-Tween(label, 0.15, { Position = UDim2.new(0, labelX + 2, 0, labelY), TextColor3 = Theme.Text })
+if not Tab.Selected and not Tab.Locked then
+Tween(TabBg, 0.15, { BackgroundTransparency = FILL.Hover })
+Tween(label, 0.15, { TextColor3 = Theme.Text })
+if iconImg then
+Tween(iconImg, 0.15, { ImageColor3 = Theme.Text })
+end
 end
 end)
 btn.MouseLeave:Connect(function()
 if not Tab.Selected then
-Tween(TabBg, 0.15, { BackgroundTransparency = 1 })
-Tween(label, 0.15, { Position = UDim2.new(0, labelX, 0, labelY), TextColor3 = Theme.Sub })
+Tween(TabBg, 0.2, { BackgroundTransparency = 1 })
+Tween(label, 0.2, { TextColor3 = Theme.Sub })
+if iconImg then
+Tween(iconImg, 0.2, { ImageColor3 = Theme.Sub })
+end
 end
 end)
-AttachGlow(btn, TabBg)
+btn.MouseButton1Down:Connect(function()
+if not Tab.Selected and not Tab.Locked then
+Tween(TabBg, 0.08, { BackgroundTransparency = 0.93 })
+end
+end)
 btn.MouseButton1Click:Connect(function()
 if Tab.Locked then
 return
@@ -3402,32 +3474,202 @@ for _, t in ipairs(Window.Tabs) do
 t:Unlock()
 end
 end
-function Window:Divider()
+local function MakeSeparator(parent, order)
+return New("Frame", {
+BackgroundTransparency = 1,
+Size = UDim2.new(1, 0, 0, 13),
+LayoutOrder = order,
+Parent = parent,
+}, {
 New("Frame", {
-Size = UDim2.new(1, 0, 0, 1),
+AnchorPoint = Vector2.new(0, 0.5),
+Position = UDim2.new(0, 6, 0.5, 0),
+Size = UDim2.new(1, -12, 0, 1),
 BackgroundColor3 = Theme.Text,
-BackgroundTransparency = 0.92,
+BackgroundTransparency = 0.88,
 BorderSizePixel = 0,
-LayoutOrder = NextOrder(),
-Parent = TabList,
+}, {
+New("UIGradient", {
+Transparency = NumberSequence.new({
+NumberSequenceKeypoint.new(0, 1),
+NumberSequenceKeypoint.new(0.15, 0),
+NumberSequenceKeypoint.new(0.85, 0),
+NumberSequenceKeypoint.new(1, 1),
+}),
+}),
+}),
 })
+end
+function Window:Divider()
+local d = MakeSeparator(TabList, NextOrder())
+return { Destroy = function() d:Destroy() end }
 end
 function Window:Section(cfg)
 cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
-New("TextLabel", {
+local opened = cfg.Opened ~= false
+local collapsible = cfg.Collapsible ~= false
+local order = 0
+local function nxt()
+order = order + 1
+return order
+end
+local wrap = New("Frame", {
+Name = cfg.Title or "Section",
 BackgroundTransparency = 1,
-Size = UDim2.new(1, 0, 0, 28),
-Text = string.upper(cfg.Title or "Sección"),
-Font = Fonts.Label,
+Size = UDim2.new(1, 0, 0, 0),
+AutomaticSize = Enum.AutomaticSize.Y,
+LayoutOrder = NextOrder(),
+Parent = TabList,
+})
+New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = wrap })
+local head = New("TextButton", {
+Text = "",
+AutoButtonColor = false,
+BackgroundTransparency = 1,
+BorderSizePixel = 0,
+Size = UDim2.new(1, 0, 0, 30),
+LayoutOrder = 0,
+Active = collapsible,
+Parent = wrap,
+})
+local hbg = New("Frame", {
+Size = UDim2.fromScale(1, 1),
+BackgroundColor3 = Theme.Glass,
+BackgroundTransparency = 1,
+BorderSizePixel = 0,
+ZIndex = 0,
+Parent = head,
+})
+Corner(hbg, 6)
+local titleLbl = New("TextLabel", {
+BackgroundTransparency = 1,
+Position = UDim2.fromOffset(10, 0),
+Size = UDim2.new(1, collapsible and -38 or -20, 1, 0),
+Text = cfg.Title or "Sección",
+Font = Fonts.Medium,
 TextSize = 12,
 TextColor3 = Theme.Sub,
 TextXAlignment = Enum.TextXAlignment.Left,
-LayoutOrder = NextOrder(),
-Parent = TabList,
-}, { New("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, 6) }) })
+TextTruncate = Enum.TextTruncate.AtEnd,
+ZIndex = 2,
+Parent = head,
+})
+local chevH
+if collapsible then
+chevH = New("Frame", {
+AnchorPoint = Vector2.new(1, 0.5),
+Position = UDim2.new(1, -10, 0.5, 0),
+Size = UDim2.fromOffset(14, 14),
+BackgroundTransparency = 1,
+Rotation = opened and 180 or 0,
+ZIndex = 2,
+Parent = head,
+})
+BuildIcon(chevH, "chevron", 12)
+Tint(chevH, Theme.Sub)
+head.MouseEnter:Connect(function()
+Tween(hbg, 0.15, { BackgroundTransparency = FILL.Rest })
+Tween(titleLbl, 0.15, { TextColor3 = Theme.Text })
+end)
+head.MouseLeave:Connect(function()
+Tween(hbg, 0.2, { BackgroundTransparency = 1 })
+Tween(titleLbl, 0.2, { TextColor3 = Theme.Sub })
+end)
+end
+local content = New("Frame", {
+Name = "Items",
+BackgroundTransparency = 1,
+Size = UDim2.new(1, 0, 0, 0),
+AutomaticSize = Enum.AutomaticSize.Y,
+LayoutOrder = 1,
+Visible = opened,
+Parent = wrap,
+})
+local layout = New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = content })
+local busyS = false
+local function setOpen(o, instant)
+o = o and true or false
+if busyS or o == opened then
+return
+end
+opened = o
+if chevH then
+Tween(chevH, instant and 0 or 0.25, { Rotation = o and 180 or 0 })
+end
+if instant then
+content.Visible = o
+return
+end
+busyS = true
+if o then
+content.AutomaticSize = Enum.AutomaticSize.None
+content.Size = UDim2.new(1, 0, 0, 0)
+content.ClipsDescendants = true
+content.Visible = true
+task.wait()
+Tween(content, 0.28, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y / math.max(UIS.Scale, 0.01)) })
+task.delay(0.3, function()
+if Window.Destroyed or not content.Parent then
+return
+end
+content.AutomaticSize = Enum.AutomaticSize.Y
+content.Size = UDim2.new(1, 0, 0, 0)
+content.ClipsDescendants = false
+busyS = false
+end)
+else
+local hgt = content.AbsoluteSize.Y / math.max(UIS.Scale, 0.01)
+content.AutomaticSize = Enum.AutomaticSize.None
+content.Size = UDim2.new(1, 0, 0, hgt)
+content.ClipsDescendants = true
+Tween(content, 0.24, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+task.delay(0.26, function()
+if Window.Destroyed or not content.Parent then
+return
+end
+content.Visible = false
+busyS = false
+end)
+end
+end
+if collapsible then
+head.MouseButton1Click:Connect(function()
+setOpen(not opened)
+end)
+end
+local own = {}
 local Section = {}
 function Section:Tab(c)
-return CreateTab(c)
+local t = CreateTab(c, content, nxt)
+table.insert(own, t)
+return t
+end
+function Section:Divider()
+local d = MakeSeparator(content, nxt())
+return { Destroy = function() d:Destroy() end }
+end
+function Section:Open()
+setOpen(true)
+end
+function Section:Close()
+setOpen(false)
+end
+function Section:Toggle()
+setOpen(not opened)
+end
+function Section:IsOpen()
+return opened
+end
+function Section:SetTitle(t)
+titleLbl.Text = t or ""
+end
+function Section:Destroy()
+for _, t in ipairs(own) do
+pcall(function()
+t:Destroy()
+end)
+end
+wrap:Destroy()
 end
 return Section
 end
