@@ -1,4 +1,3 @@
-
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -7,7 +6,6 @@ local ContextActionService = game:GetService("ContextActionService")
 local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 local Library = { Debug = false }
-
 local Theme = {
     Bg = Color3.fromHex("#000000"),
     Panel = Color3.fromHex("#0a0a0b"),
@@ -93,6 +91,39 @@ end
 local function Plain(s)
     return (tostring(s):gsub("<[^>]+>", ""))
 end
+local function Chrome(label, animate)
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    New("UIStroke", {
+        Color = Color3.fromHex("#0B1220"),
+        Thickness = 1,
+        Transparency = 0.2,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+        LineJoinMode = Enum.LineJoinMode.Round,
+        Parent = label,
+    })
+    local g = New("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromHex("#FFFFFF")),
+            ColorSequenceKeypoint.new(0.3, Color3.fromHex("#DCE6F5")),
+            ColorSequenceKeypoint.new(0.47, Color3.fromHex("#8C9BB2")),
+            ColorSequenceKeypoint.new(0.5, Color3.fromHex("#2B3648")),
+            ColorSequenceKeypoint.new(0.53, Color3.fromHex("#EAF2FF")),
+            ColorSequenceKeypoint.new(0.78, Color3.fromHex("#A9B8CF")),
+            ColorSequenceKeypoint.new(1, Color3.fromHex("#F5F8FF")),
+        }),
+        Parent = label,
+    })
+    if animate then
+        g.Offset = Vector2.new(0, -0.18)
+        TweenService:Create(
+            g,
+            TweenInfo.new(3.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+            { Offset = Vector2.new(0, 0.18) }
+        ):Play()
+    end
+    return label
+end
 local function Tween(o, t, props, style, dir)
     local tw = TweenService:Create(
         o,
@@ -102,7 +133,6 @@ local function Tween(o, t, props, style, dir)
     tw:Play()
     return tw
 end
--- Reduce el tamaño del texto (y recorta con ...) hasta que quepa en el ancho de su caja
 local function FitText(label, minSize, scaleFn)
     minSize = minSize or 9
     local base = label.TextSize
@@ -132,7 +162,6 @@ local function FitText(label, minSize, scaleFn)
     label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
     task.defer(fit)
 end
-
 local function Corner(o, r)
     return New("UICorner", { CornerRadius = UDim.new(0, r), Parent = o })
 end
@@ -530,13 +559,6 @@ function Library:CreateWindow(cfg)
         AuthorText = ""
     end
     local FloatImage = "rbxthumb://type=Asset&id=140316387608545&w=420&h=420"
-    local FloatTitle = cfg.FloatTitle
-    if FloatTitle == nil and type(cfg.OpenButton) == "table" then
-        FloatTitle = cfg.OpenButton.Title
-    end
-    if type(FloatTitle) == "string" then
-        FloatTitle = Plain(FloatTitle)
-    end
     local BackgroundSrc = cfg.Background
     if BackgroundSrc == nil then
         BackgroundSrc = "rbxthumb://type=Asset&id=140316387608545&w=420&h=420"
@@ -840,6 +862,7 @@ function Library:CreateWindow(cfg)
         LayoutOrder = 0,
         Parent = TitleRow,
     })
+    Chrome(TitleLabel, true)
     local AuthorLabel = New("TextLabel", {
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(16, 25),
@@ -1204,211 +1227,54 @@ function Library:CreateWindow(cfg)
         BindDrag(Top, can, onStart, onMove, onEnd)
         BindDrag(Bar, can, onStart, onMove, onEnd)
     end
-    local FLOAT = 56
-    local Float = New("TextButton", {
+    local Float = New("ImageButton", {
         Name = "Float",
-        Text = "",
-        AutoButtonColor = false,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0, 96),
         Size = UDim2.fromOffset(0, 0),
+        BackgroundColor3 = Theme.Bg,
+        Image = FloatImage,
+        ScaleType = Enum.ScaleType.Crop,
+        AutoButtonColor = false,
+        ImageTransparency = 1,
         BackgroundTransparency = 1,
-        BorderSizePixel = 0,
         Visible = false,
         ZIndex = 5,
         Parent = Gui,
     })
-    local FloatShadow = New("ImageLabel", {
+    Corner(Float, 100)
+    Stroke(Float, 0.78, 1.5)
+    New("ImageLabel", {
         BackgroundTransparency = 1,
         Image = "rbxassetid://6014261993",
         ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 1,
+        ImageTransparency = 0.7,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = Rect.new(49, 49, 450, 450),
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0.5, 3),
-        Size = UDim2.new(1, 30, 1, 30),
-        ZIndex = 1,
-        Parent = Float,
-    })
-    local FloatGlass = New("CanvasGroup", {
-        Name = "Glass",
-        Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = Color3.fromRGB(8, 10, 14),
-        BorderSizePixel = 0,
-        GroupTransparency = 1,
-        ZIndex = 2,
-        Parent = Float,
-    })
-    Corner(FloatGlass, 100)
-    local FloatStroke = New("UIStroke", {
-        Color = Theme.Text,
-        Thickness = 1.2,
-        Transparency = 1,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Parent = FloatGlass,
-    })
-    New("UIGradient", {
-        Rotation = 45,
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Theme.Off),
-            ColorSequenceKeypoint.new(0.5, Theme.Border),
-            ColorSequenceKeypoint.new(1, Theme.Off),
-        }),
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.45),
-            NumberSequenceKeypoint.new(0.5, 0.85),
-            NumberSequenceKeypoint.new(1, 0.45),
-        }),
-        Parent = FloatStroke,
-    })
-    New("ImageLabel", {
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromScale(1.12, 1.12),
-        Image = FloatImage,
-        ImageTransparency = 0.04,
-        ScaleType = Enum.ScaleType.Crop,
-        ZIndex = 1,
-        Parent = FloatGlass,
-    })
-    local function GlassLayer(props, seq)
-        props.BorderSizePixel = 0
-        props.Parent = FloatGlass
-        local f = New("Frame", props)
-        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
-        New("UIGradient", { Rotation = 90, Transparency = seq, Parent = f })
-        return f
-    end
-    GlassLayer({
-        Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = Color3.new(0, 0, 0),
-        ZIndex = 2,
-        }, NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(0.5, 0.9),
-            NumberSequenceKeypoint.new(1, 0.5),
-    }))
-    GlassLayer({
-        Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-        ZIndex = 3,
-        }, NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.82),
-            NumberSequenceKeypoint.new(0.5, 0.94),
-            NumberSequenceKeypoint.new(1, 0.9),
-    }))
-    GlassLayer({
-        AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.fromScale(0.5, 0.04),
-        Size = UDim2.fromScale(0.76, 0.44),
-        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        Size = UDim2.new(1, 24, 1, 24),
         ZIndex = 4,
-        }, NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.5),
-            NumberSequenceKeypoint.new(0.55, 0.88),
-            NumberSequenceKeypoint.new(1, 1),
-    }))
-    GlassLayer({
-        AnchorPoint = Vector2.new(0.5, 1),
-        Position = UDim2.fromScale(0.5, 0.97),
-        Size = UDim2.fromScale(0.58, 0.2),
-        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-        ZIndex = 4,
-        }, NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(1, 0.8),
-    }))
-    local FloatVignette = New("Frame", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ZIndex = 5,
-        Parent = FloatGlass,
+        Parent = Float,
     })
-    New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = FloatVignette })
-    New("UIStroke", {
-        Color = Color3.new(0, 0, 0),
-        Thickness = 5,
-        Transparency = 0.7,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Parent = FloatVignette,
-    })
-    local FloatRim = New("Frame", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ZIndex = 6,
-        Parent = FloatGlass,
-    })
-    New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = FloatRim })
-    local FloatRimStroke = New("UIStroke", {
-        Color = Color3.fromRGB(255, 255, 255),
-        Thickness = 2.2,
-        Transparency = 0,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Parent = FloatRim,
-    })
-    local FloatRimGradient = New("UIGradient", {
-        Rotation = 0,
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.3),
-            NumberSequenceKeypoint.new(0.25, 0.88),
-            NumberSequenceKeypoint.new(0.5, 0.5),
-            NumberSequenceKeypoint.new(0.75, 0.88),
-            NumberSequenceKeypoint.new(1, 0.3),
-        }),
-        Parent = FloatRimStroke,
-    })
-    TweenService:Create(
-        FloatRimGradient,
-        TweenInfo.new(9, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, 0),
-        { Rotation = 360 }
-    ):Play()
-    local FloatLabel
-    if type(FloatTitle) == "string" and FloatTitle ~= "" then
-        FloatLabel = New("TextLabel", {
-            BackgroundTransparency = 1,
-            AnchorPoint = Vector2.new(0.5, 0),
-            Position = UDim2.new(0.5, 0, 1, 6),
-            Size = UDim2.fromOffset(0, 12),
-            AutomaticSize = Enum.AutomaticSize.X,
-            Text = FloatTitle,
-            Font = Fonts.Title,
-            TextSize = 9,
-            TextColor3 = Theme.Text,
-            TextTransparency = 1,
-            TextStrokeColor3 = Color3.new(0, 0, 0),
-            TextStrokeTransparency = 1,
-            ZIndex = 3,
-            Parent = Float,
-        })
-    end
+    local FLOAT = 54
     local function ShowFloat()
         Float.Visible = true
         Float.Size = UDim2.fromOffset(0, 0)
-        FloatGlass.GroupTransparency = 1
-        FloatStroke.Transparency = 1
-        FloatShadow.ImageTransparency = 1
-        Tween(Float, 0.4, { Size = UDim2.fromOffset(FLOAT, FLOAT) }, Enum.EasingStyle.Back)
-        Tween(FloatGlass, 0.4, { GroupTransparency = 0 }, Enum.EasingStyle.Quad)
-        Tween(FloatStroke, 0.4, { Transparency = 0.35 }, Enum.EasingStyle.Quad)
-        Tween(FloatShadow, 0.4, { ImageTransparency = 0.6 }, Enum.EasingStyle.Quad)
-        if FloatLabel then
-            FloatLabel.TextTransparency = 1
-            FloatLabel.TextStrokeTransparency = 1
-            Tween(FloatLabel, 0.4, { TextTransparency = 0.1, TextStrokeTransparency = 0.75 }, Enum.EasingStyle.Quad)
-        end
+        Float.ImageTransparency = 1
+        Float.BackgroundTransparency = 1
+        Tween(Float, 0.4, {
+            Size = UDim2.fromOffset(FLOAT, FLOAT),
+            ImageTransparency = 0,
+            BackgroundTransparency = 0,
+            }, Enum.EasingStyle.Back)
     end
     local function HideFloat()
-        Tween(Float, 0.22, { Size = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
-        Tween(FloatGlass, 0.22, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        Tween(FloatStroke, 0.22, { Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        Tween(FloatShadow, 0.22, { ImageTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        if FloatLabel then
-            Tween(FloatLabel, 0.22, { TextTransparency = 1, TextStrokeTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        end
+        Tween(Float, 0.22, {
+            Size = UDim2.fromOffset(0, 0),
+            ImageTransparency = 1,
+            BackgroundTransparency = 1,
+            }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
     end
     do
         local moved, startPos = false, nil
@@ -1615,7 +1481,7 @@ function Library:CreateWindow(cfg)
             HorizontalAlignment = Enum.HorizontalAlignment.Center,
             Parent = D,
         })
-        New("TextLabel", {
+        Chrome(New("TextLabel", {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
@@ -1628,7 +1494,7 @@ function Library:CreateWindow(cfg)
             LayoutOrder = 1,
             ZIndex = 102,
             Parent = D,
-        })
+        }))
         if c.Content and c.Content ~= "" then
             New("TextLabel", {
                 BackgroundTransparency = 1,
@@ -1800,7 +1666,7 @@ function Library:CreateWindow(cfg)
                     }),
                 }),
         })
-        New("TextLabel", {
+        Chrome(New("TextLabel", {
             BackgroundTransparency = 1,
             Position = UDim2.fromOffset(42, 10),
             Size = UDim2.fromOffset(TW, tH),
@@ -1814,7 +1680,7 @@ function Library:CreateWindow(cfg)
             TextWrapped = true,
             ZIndex = 2,
             Parent = card,
-        })
+        }))
         if cH > 0 then
             New("TextLabel", {
                 BackgroundTransparency = 1,
@@ -3567,7 +3433,6 @@ function Library:CreateWindow(cfg)
             LayoutOrder = (nextOrder or NextOrder)(),
             Parent = parent or TabList,
         })
-        -- Resaltado difuminado: el color nace a la izquierda y se desvanece hacia la derecha (nunca queda cerrado)
         local TabBg = New("Frame", {
             Size = UDim2.fromScale(1, 1),
             BackgroundColor3 = Theme.Accent,
@@ -3838,9 +3703,6 @@ function Library:CreateWindow(cfg)
         })
         return { Destroy = function() h:Destroy() end }
     end
-
-    -- Sección de la barra lateral: encabezado con flecha que despliega / pliega sus pestañas
-    -- Window:Section({ Title = "...", Opened = true, Icon = "folder" })
     function Window:Section(cfg)
         cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
         local opened = cfg.Opened ~= false
@@ -3995,4 +3857,3 @@ function Library:CreateWindow(cfg)
     return Window
 end
 return Library
-
