@@ -447,6 +447,59 @@ Library.ResolveImage = ResolveImage
 function Library:SetImage(img, src)
     return SetImage(img, src)
 end
+
+local function LoadImageId(src, onReady)
+    local id = tostring(src or ""):match("^%s*(%d+)%s*$")
+    if not id then
+        onReady(src)
+        return
+    end
+    task.spawn(function()
+        local candidates = {
+            "rbxthumb://type=Asset&id=" .. id .. "&w=420&h=420",
+            "rbxassetid://" .. id,
+            "https://www.roblox.com/asset/?id=" .. id,
+        }
+        local provider = game:GetService("ContentProvider")
+        for _, url in ipairs(candidates) do
+            local probe = Instance.new("ImageLabel")
+            probe.Image = url
+            pcall(function()
+                provider:PreloadAsync({ probe })
+            end)
+            local loaded = false
+            pcall(function()
+                loaded = probe.IsLoaded
+            end)
+            probe:Destroy()
+            if loaded then
+                onReady(url)
+                return
+            end
+        end
+        local okObj, objs = pcall(function()
+            return game:GetObjects("rbxassetid://" .. id)
+        end)
+        if okObj and type(objs) == "table" and objs[1] then
+            local o = objs[1]
+            local tex
+            if o:IsA("Decal") or o:IsA("Texture") then
+                tex = o.Texture
+            elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
+                tex = o.Image
+            end
+            pcall(function()
+                o:Destroy()
+            end)
+            if tex and tex ~= "" then
+                onReady(tex)
+                return
+            end
+        end
+        onReady(candidates[1])
+    end)
+end
+Library.LoadImageId = LoadImageId
 local function ApplyIcon(img, name)
     if type(name) ~= "string" and type(name) ~= "number" then
         return false
@@ -3384,6 +3437,114 @@ function Library:CreateWindow(cfg)
                     img:Destroy()
                 end,
             }
+        end
+        function Tab:Gallery(cfg)
+            cfg = cfg or {}
+            self._order = self._order + 1
+            local items = cfg.Items or {}
+            local tile = cfg.TileSize or 92
+            local radius = cfg.Radius or 14
+            local picked = Color3.fromRGB(144, 238, 144)
+            if typeof(cfg.SelectedColor) == "Color3" then
+                picked = cfg.SelectedColor
+            end
+            local selected = tonumber(cfg.Selected) or 1
+            local box = New("Frame", {
+                Name = "Gallery",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                LayoutOrder = self._order,
+                Parent = self.Page,
+            })
+            New("UIGridLayout", {
+                CellSize = UDim2.fromOffset(tile, tile + 22),
+                CellPadding = UDim2.fromOffset(10, 8),
+                HorizontalAlignment = Enum.HorizontalAlignment.Center,
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = box,
+            })
+            New("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), Parent = box })
+            local cells = {}
+            local obj = {}
+            local function refresh()
+                for i, c in ipairs(cells) do
+                    local on = i == selected
+                    c.stroke.Color = on and picked or Color3.fromRGB(255, 255, 255)
+                    c.stroke.Transparency = on and 0 or 0.8
+                    c.stroke.Thickness = on and 3 or 1.5
+                    c.label.TextColor3 = on and picked or Theme.Sub
+                end
+            end
+            function obj:Select(i, silent)
+                i = tonumber(i)
+                if not i or not items[i] then
+                    return
+                end
+                selected = i
+                refresh()
+                if not silent then
+                    items[i]._fired = true
+                    Safe(cfg.Callback, i, items[i])
+                end
+            end
+            function obj:Get()
+                return selected
+            end
+            function obj:Destroy()
+                box:Destroy()
+            end
+            for i, item in ipairs(items) do
+                if type(item) ~= "table" then
+                    item = { Image = item }
+                    items[i] = item
+                end
+                local cell = New("Frame", { BackgroundTransparency = 1, LayoutOrder = i, Parent = box })
+                local img = New("ImageButton", {
+                    AutoButtonColor = false,
+                    BackgroundColor3 = Theme.Element,
+                    BorderSizePixel = 0,
+                    Size = UDim2.fromOffset(tile, tile),
+                    Image = "",
+                    ScaleType = Enum.ScaleType.Crop,
+                    Parent = cell,
+                })
+                Corner(img, radius)
+                local stroke = New("UIStroke", {
+                    Color = Color3.fromRGB(255, 255, 255),
+                    Transparency = 0.8,
+                    Thickness = 1.5,
+                    ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                    Parent = img,
+                })
+                local label = New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromOffset(0, tile + 4),
+                    Size = UDim2.new(1, 0, 0, 16),
+                    Font = Fonts.Medium,
+                    TextSize = 12,
+                    TextColor3 = Theme.Sub,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Text = tostring(item.Name or ("#" .. i)),
+                    Parent = cell,
+                })
+                cells[i] = { stroke = stroke, label = label }
+                LoadImageId(item.Image, function(url)
+                    item.Url = url
+                    if img.Parent then
+                        SetImage(img, url)
+                    end
+                    if item._fired and selected == i then
+                        Safe(cfg.Callback, i, item)
+                    end
+                end)
+                img.Activated:Connect(function()
+                    obj:Select(i)
+                end)
+            end
+            refresh()
+            return obj
         end
         function Tab:Group(cfg)
             cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
