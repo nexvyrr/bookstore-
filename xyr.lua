@@ -128,6 +128,14 @@ local function Chrome(label, animate)
     end
     return label
 end
+local function Stop(o)
+    local b = ActiveTweens[o]
+    if b then
+        for _, tw in pairs(b) do
+            tw:Cancel()
+        end
+    end
+end
 local function Tween(o, t, props, style, dir)
     local names = {}
     for k in pairs(props) do
@@ -760,6 +768,8 @@ function Library:CreateWindow(cfg)
     })
     local Main = New("CanvasGroup", {
         Name = "Main",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromScale(1, 1),
         BackgroundColor3 = Theme.Bg,
         BorderSizePixel = 0,
@@ -769,6 +779,7 @@ function Library:CreateWindow(cfg)
         Parent = Root,
     })
     Corner(Main, cfg.Radius or 16)
+    local MainScale = New("UIScale", { Scale = 0.9, Parent = Main })
     local MainStroke = New("UIStroke", {
         Color = Theme.Text,
         Thickness = 1.2,
@@ -1366,20 +1377,25 @@ function Library:CreateWindow(cfg)
     local restPos
     local function FadeIn(t)
         local base = restPos or Root.Position
-        Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 14)
+        Stop(Root)
+        Stop(Main)
+        Stop(MainScale)
+        Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 26)
         Tween(Root, t, { Position = base }, Enum.EasingStyle.Quint)
-        Tween(Main, t * 0.8, { GroupTransparency = 0 }, Enum.EasingStyle.Quad)
-        Tween(Shadow, t, { ImageTransparency = SHADOW })
+        Tween(MainScale, t, { Scale = 1 }, Enum.EasingStyle.Quint)
+        Tween(Main, t * 0.7, { GroupTransparency = 0 }, Enum.EasingStyle.Sine)
+        Tween(Shadow, t, { ImageTransparency = SHADOW }, Enum.EasingStyle.Sine)
         Tween(Pill, t, { BackgroundTransparency = PILL })
     end
     local function FadeOut(t)
         restPos = Root.Position
         Tween(Root, t, {
-            Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 10),
-            }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        Tween(Main, t, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        Tween(Shadow, t, { ImageTransparency = 1 })
-        Tween(Pill, t, { BackgroundTransparency = 1 })
+            Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 18),
+            }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+        Tween(MainScale, t, { Scale = 0.9 }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+        Tween(Main, t, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+        Tween(Shadow, t, { ImageTransparency = 1 }, Enum.EasingStyle.Sine)
+        Tween(Pill, t * 0.6, { BackgroundTransparency = 1 })
     end
     function Window:Minimize()
         if Window.Hidden or Window.Destroyed or busy then
@@ -1388,14 +1404,14 @@ function Library:CreateWindow(cfg)
         busy = true
         Window.Hidden = true
         Fire("Close")
-        FadeOut(0.18)
-        task.delay(0.1, function()
+        FadeOut(0.3)
+        task.delay(0.16, function()
             if Window.Destroyed or not Window.Hidden then
                 return
             end
             ShowFloat()
         end)
-        task.delay(0.19, function()
+        task.delay(0.31, function()
             if Window.Destroyed then
                 return
             end
@@ -1417,14 +1433,14 @@ function Library:CreateWindow(cfg)
         Root.Visible = true
         SetAnims(true)
         Fire("Open")
-        FadeIn(0.3)
+        FadeIn(0.5)
         task.delay(0.17, function()
             if Window.Destroyed or Window.Hidden then
                 return
             end
             Float.Visible = false
         end)
-        task.delay(0.3, function()
+        task.delay(0.5, function()
             busy = false
         end)
     end
@@ -1471,9 +1487,9 @@ function Library:CreateWindow(cfg)
         Window.Destroyed = true
         Fire("Destroy")
         SinkOff()
-        FadeOut(0.2)
+        FadeOut(0.42)
         HideFloat()
-        task.delay(0.24, function()
+        task.delay(0.46, function()
             for _, tw in ipairs(AnimTweens) do
                 pcall(function()
                     tw:Cancel()
@@ -1891,15 +1907,25 @@ function Library:CreateWindow(cfg)
     end
     local function ElementBase(tab, cfg, rightW, class, noLead)
         tab._order = tab._order + 1
-        local f = New(class or "Frame", {
-            Name = cfg.Title or "Element",
-            BackgroundColor3 = Theme.Element,
+        local slot = New("CanvasGroup", {
+            Name = "Slot",
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
             LayoutOrder = tab._order,
             Parent = tab.Page,
         })
+        slot:SetAttribute("NexSlot", true)
+        local f = New(class or "Frame", {
+            Name = cfg.Title or "Element",
+            BackgroundColor3 = Theme.Element,
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Parent = slot,
+        })
+        table.insert(tab._slots, { slot = slot, inner = f })
         if class == "TextButton" then
             f.Text = ""
             f.AutoButtonColor = false
@@ -1991,8 +2017,9 @@ function Library:CreateWindow(cfg)
             desc.Text = t or ""
             desc.Visible = (t or "") ~= ""
         end
+        local host = (wrap.Parent and wrap.Parent:GetAttribute("NexSlot")) and wrap.Parent or wrap
         function obj:SetVisible(v)
-            wrap.Visible = v and true or false
+            host.Visible = v and true or false
         end
         local saved
         function obj:Lock(v)
@@ -2050,7 +2077,7 @@ function Library:CreateWindow(cfg)
             Tween(wrap, 0.7, { BackgroundColor3 = base })
         end
         function obj:Destroy()
-            wrap:Destroy()
+            host:Destroy()
         end
         if cfg and cfg.Locked then
             obj:Lock(true)
@@ -2122,13 +2149,14 @@ function Library:CreateWindow(cfg)
             cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
             self._order = self._order + 1
             local sub = cfg.Subtitle or cfg.Desc
-            local h = New("Frame", {
+            local h = New("CanvasGroup", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 0),
                 AutomaticSize = Enum.AutomaticSize.Y,
                 LayoutOrder = self._order,
                 Parent = self.Page,
             })
+            table.insert(self._slots, { slot = h })
             New("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 2), Parent = h })
             New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = h })
             local l = New("TextLabel", {
@@ -3361,13 +3389,14 @@ function Library:CreateWindow(cfg)
             cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
             self._order = self._order + 1
             local opened = cfg.Opened ~= false
-            local wrap = New("Frame", {
+            local wrap = New("CanvasGroup", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 0),
                 AutomaticSize = Enum.AutomaticSize.Y,
                 LayoutOrder = self._order,
                 Parent = self.Page,
             })
+            table.insert(self._slots, { slot = wrap })
             New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = wrap })
             local head = New("TextButton", {
                 Text = "",
@@ -3438,7 +3467,7 @@ function Library:CreateWindow(cfg)
                 SortOrder = Enum.SortOrder.LayoutOrder,
                 Parent = content,
             })
-            local G = { _order = 0, Page = content, Scroller = self.Scroller }
+            local G = { _order = 0, Page = content, Scroller = self.Scroller, _slots = {} }
             AttachElements(G)
             local busyG = false
             local function setOpen(o)
@@ -3493,7 +3522,7 @@ function Library:CreateWindow(cfg)
     end
     local function CreateTab(cfg, parent, nextOrder)
         cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
-        local Tab = { _order = 0, Selected = false, Locked = cfg.Locked == true }
+        local Tab = { _order = 0, Selected = false, Locked = cfg.Locked == true, _slots = {}, _tok = 0 }
         local btn = New("TextButton", {
             Name = cfg.Title or "Tab",
             Text = "",
@@ -3631,15 +3660,50 @@ function Library:CreateWindow(cfg)
             if chip then
                 Tween(iconImg, 0.15, { ImageColor3 = Theme.Text })
             end
-            Page.Position = UDim2.fromOffset(0, 10)
+            self._tok = self._tok + 1
+            local tok = self._tok
+            local list = self._slots
+            for i, e in ipairs(list) do
+                Stop(e.slot)
+                if i <= 24 then
+                    e.slot.GroupTransparency = 1
+                    if e.inner then
+                        Stop(e.inner)
+                        e.inner.Position = UDim2.fromOffset(44, 0)
+                    end
+                else
+                    e.slot.GroupTransparency = 0
+                end
+            end
             Page.Visible = true
-            Tween(Page, 0.26, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
+            for i, e in ipairs(list) do
+                if i <= 24 then
+                    task.delay(math.min(0.05 + (i - 1) * 0.06, 0.85), function()
+                        if self._tok ~= tok or not e.slot.Parent then
+                            return
+                        end
+                        Tween(e.slot, 0.45, { GroupTransparency = 0 }, Enum.EasingStyle.Sine)
+                        if e.inner then
+                            Tween(e.inner, 0.62, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
+                        end
+                    end)
+                end
+            end
         end
         function Tab:_Deselect()
             if not self.Selected then
                 return
             end
             self.Selected = false
+            self._tok = self._tok + 1
+            for _, e in ipairs(self._slots) do
+                Stop(e.slot)
+                e.slot.GroupTransparency = 0
+                if e.inner then
+                    Stop(e.inner)
+                    e.inner.Position = UDim2.fromOffset(0, 0)
+                end
+            end
             Tween(TabBg, 0.15, { BackgroundTransparency = 1 })
             Tween(label, 0.15, { TextColor3 = Theme.Sub })
             if chip then
@@ -3923,7 +3987,7 @@ function Library:CreateWindow(cfg)
         return Section
     end
     task.defer(function()
-        FadeIn(0.4)
+        FadeIn(0.6)
     end)
     return Window
 end
