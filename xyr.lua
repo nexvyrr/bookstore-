@@ -70,6 +70,8 @@ local Fonts = {
 }
 Library.Theme = Theme
 Library.Fonts = Fonts
+local AnimTweens = {}
+local ActiveTweens = setmetatable({}, { __mode = "k" })
 local function New(class, props, children)
     local o = Instance.new(class)
     local parent
@@ -116,20 +118,38 @@ local function Chrome(label, animate)
     })
     if animate then
         g.Offset = Vector2.new(0, -0.18)
-        TweenService:Create(
+        local tw = TweenService:Create(
             g,
             TweenInfo.new(3.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
             { Offset = Vector2.new(0, 0.18) }
-        ):Play()
+        )
+        tw:Play()
+        table.insert(AnimTweens, tw)
     end
     return label
 end
 local function Tween(o, t, props, style, dir)
+    local names = {}
+    for k in pairs(props) do
+        names[#names + 1] = k
+    end
+    table.sort(names)
+    local key = table.concat(names, "|")
+    local bucket = ActiveTweens[o]
+    if not bucket then
+        bucket = {}
+        ActiveTweens[o] = bucket
+    end
+    local prev = bucket[key]
+    if prev then
+        prev:Cancel()
+    end
     local tw = TweenService:Create(
         o,
         TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out),
         props
     )
+    bucket[key] = tw
     tw:Play()
     return tw
 end
@@ -137,6 +157,7 @@ local function FitText(label, minSize, scaleFn)
     minSize = minSize or 9
     local base = label.TextSize
     local busy = false
+    local pending = false
     local function fit()
         if busy then
             return
@@ -147,19 +168,35 @@ local function FitText(label, minSize, scaleFn)
         end
         busy = true
         w = w / (scaleFn and scaleFn() or 1)
+        local text = label.RichText and Plain(label.Text) or label.Text
         local function width(sz)
-            return TextService:GetTextSize(label.RichText and Plain(label.Text) or label.Text, sz, label.Font, Vector2.new(10000, 1000)).X
+            return TextService:GetTextSize(text, sz, label.Font, Vector2.new(10000, 1000)).X
         end
         local size = base
         while size > minSize and width(size) > w do
             size = size - 1
         end
-        label.TextSize = size
-        label.TextTruncate = width(size) > w and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
+        if label.TextSize ~= size then
+            label.TextSize = size
+        end
+        local trunc = width(size) > w and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
+        if label.TextTruncate ~= trunc then
+            label.TextTruncate = trunc
+        end
         busy = false
     end
-    label:GetPropertyChangedSignal("Text"):Connect(fit)
-    label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+    local function schedule()
+        if pending then
+            return
+        end
+        pending = true
+        task.defer(function()
+            pending = false
+            fit()
+        end)
+    end
+    label:GetPropertyChangedSignal("Text"):Connect(schedule)
+    label:GetPropertyChangedSignal("AbsoluteSize"):Connect(schedule)
     task.defer(fit)
 end
 local function Corner(o, r)
@@ -209,24 +246,24 @@ local function CopyText(text)
 end
 local function Hover(btn, base, over)
     btn.MouseEnter:Connect(function()
-        Tween(btn, 0.15, { BackgroundColor3 = over })
+        Tween(btn, 0.12, { BackgroundColor3 = over })
     end)
     btn.MouseLeave:Connect(function()
-        Tween(btn, 0.15, { BackgroundColor3 = base })
+        Tween(btn, 0.12, { BackgroundColor3 = base })
     end)
 end
 local function HoverEl(target, bg, base, over)
     local st = bg:FindFirstChildOfClass("UIStroke")
     target.MouseEnter:Connect(function()
-        Tween(bg, 0.15, { BackgroundColor3 = over })
+        Tween(bg, 0.12, { BackgroundColor3 = over })
         if st then
-            Tween(st, 0.18, { Transparency = 0.55 })
+            Tween(st, 0.14, { Transparency = 0.55 })
         end
     end)
     target.MouseLeave:Connect(function()
-        Tween(bg, 0.2, { BackgroundColor3 = base })
+        Tween(bg, 0.16, { BackgroundColor3 = base })
         if st then
-            Tween(st, 0.25, { Transparency = 0.88 })
+            Tween(st, 0.18, { Transparency = 0.88 })
         end
     end)
 end
@@ -263,6 +300,7 @@ do
 end
 local ImageCache = {}
 local ImagePending = {}
+local IconCache = {}
 local function Hash(s)
     local h = 5381
     for i = 1, #s do
@@ -425,26 +463,31 @@ local function ApplyIcon(img, name)
     if type(name) ~= "string" or not IconsLib then
         return false
     end
-    local function lookup(...)
-        local args = table.pack(...)
-        local ok, data = pcall(function()
-            return IconsLib.Icon(table.unpack(args, 1, args.n))
-        end)
-        if ok and type(data) == "table" and data[1] then
-            return data
+    local cached = IconCache[name]
+    if cached == nil then
+        local function lookup(...)
+            local args = table.pack(...)
+            local ok, data = pcall(function()
+                return IconsLib.Icon(table.unpack(args, 1, args.n))
+            end)
+            if ok and type(data) == "table" and data[1] then
+                return data
+            end
+            return nil
         end
-        return nil
-    end
-    local data = lookup(name)
-    if not data then
-        local kind, nm = name:match("^([%w%-_]+):(.+)$")
-        if kind then
-            data = lookup(nm, kind)
+        local data = lookup(name)
+        if not data then
+            local kind, nm = name:match("^([%w%-_]+):(.+)$")
+            if kind then
+                data = lookup(nm, kind)
+            end
         end
+        IconCache[name] = data or false
+        cached = IconCache[name]
     end
-    if data then
-        img.Image = data[1]
-        local d = data[2]
+    if cached then
+        img.Image = cached[1]
+        local d = cached[2]
         if type(d) == "table" and d.ImageRectPosition then
             img.ImageRectOffset = d.ImageRectPosition
             img.ImageRectSize = d.ImageRectSize
@@ -527,6 +570,7 @@ local function BuildIcon(holder, kind, px)
 end
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
+    table.clear(AnimTweens)
     do
         local t = cfg.Theme
         if type(t) == "string" then
@@ -619,6 +663,15 @@ function Library:CreateWindow(cfg)
     local function Fire(k)
         for _, cb in ipairs(Window._cb[k]) do
             Safe(cb)
+        end
+    end
+    local function SetAnims(on)
+        for _, tw in ipairs(AnimTweens) do
+            if on then
+                tw:Play()
+            else
+                tw:Pause()
+            end
         end
     end
     local function BindDrag(handle, canStart, onStart, onMove, onEnd)
@@ -738,11 +791,15 @@ function Library:CreateWindow(cfg)
         }),
         Parent = MainStroke,
     })
-    TweenService:Create(
-        MainStrokeGradient,
-        TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, 0),
-        { Rotation = 405 }
-    ):Play()
+    do
+        local tw = TweenService:Create(
+            MainStrokeGradient,
+            TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, 0),
+            { Rotation = 405 }
+        )
+        tw:Play()
+        table.insert(AnimTweens, tw)
+    end
     if cfg.Ambient ~= false then
         local Ambient = New("Frame", {
             Name = "Ambient",
@@ -753,7 +810,7 @@ function Library:CreateWindow(cfg)
             Parent = Main,
         })
         local function Glow(cx, cy, color, dia, strength)
-            local layers = 40
+            local layers = 12
             local tr = 1 - strength / layers
             for k = 0, layers - 1 do
                 local d = dia * math.sqrt(1 - k / layers)
@@ -821,12 +878,12 @@ function Library:CreateWindow(cfg)
     Corner(Pill, 2)
     Bar.MouseEnter:Connect(function()
         if not Window.Hidden then
-            Tween(Pill, 0.15, { BackgroundTransparency = 0.6 })
+            Tween(Pill, 0.12, { BackgroundTransparency = 0.6 })
         end
     end)
     Bar.MouseLeave:Connect(function()
         if not Window.Hidden then
-            Tween(Pill, 0.2, { BackgroundTransparency = PILL })
+            Tween(Pill, 0.16, { BackgroundTransparency = PILL })
         end
     end)
     local Top = New("Frame", {
@@ -949,10 +1006,10 @@ function Library:CreateWindow(cfg)
         BuildIcon(holder, kind)
         b.MouseEnter:Connect(function()
             b.BackgroundColor3 = hoverColor or Theme.Text
-            Tween(b, 0.15, { BackgroundTransparency = hoverTr or 0.88 })
+            Tween(b, 0.12, { BackgroundTransparency = hoverTr or 0.88 })
         end)
         b.MouseLeave:Connect(function()
-            Tween(b, 0.15, { BackgroundTransparency = 1 })
+            Tween(b, 0.12, { BackgroundTransparency = 1 })
         end)
         return b, holder
     end
@@ -972,10 +1029,10 @@ function Library:CreateWindow(cfg)
             })
             Corner(b, 7)
             b.MouseEnter:Connect(function()
-                Tween(b, 0.15, { BackgroundColor3 = col:Lerp(Color3.fromRGB(255, 255, 255), 0.25) })
+                Tween(b, 0.12, { BackgroundColor3 = col:Lerp(Color3.fromRGB(255, 255, 255), 0.25) })
             end)
             b.MouseLeave:Connect(function()
-                Tween(b, 0.15, { BackgroundColor3 = col })
+                Tween(b, 0.12, { BackgroundColor3 = col })
             end)
             return b
         end
@@ -1164,10 +1221,10 @@ function Library:CreateWindow(cfg)
         Parent = GripArc,
     })
     Grip.MouseEnter:Connect(function()
-        Tween(GripStroke, 0.15, { Transparency = 0.25 })
+        Tween(GripStroke, 0.12, { Transparency = 0.25 })
     end)
     Grip.MouseLeave:Connect(function()
-        Tween(GripStroke, 0.2, { Transparency = 0.6 })
+        Tween(GripStroke, 0.16, { Transparency = 0.6 })
     end)
     local busy = false
     do
@@ -1177,7 +1234,7 @@ function Library:CreateWindow(cfg)
             end, function()
                 startSize = Vector2.new(Root.Size.X.Offset, Root.Size.Y.Offset)
                 startPos = Root.Position
-                Tween(GripStroke, 0.15, { Transparency = 0.15 })
+                Tween(GripStroke, 0.12, { Transparency = 0.15 })
             end, function(d)
                 local vp = Gui.AbsoluteSize
                 local sc = UIS.Scale
@@ -1191,14 +1248,14 @@ function Library:CreateWindow(cfg)
                     startPos.Y.Offset + (h - startSize.Y) * sc / 2
                 )
             end, function()
-                Tween(GripStroke, 0.2, { Transparency = 0.6 })
+                Tween(GripStroke, 0.16, { Transparency = 0.6 })
         end)
     end
     do
         local startPos
         local function onStart()
             startPos = Root.Position
-            Tween(Pill, 0.15, { BackgroundTransparency = 0.45 })
+            Tween(Pill, 0.12, { BackgroundTransparency = 0.45 })
         end
         local function onMove(d)
             local vp = Gui.AbsoluteSize
@@ -1219,7 +1276,7 @@ function Library:CreateWindow(cfg)
             )
         end
         local function onEnd()
-            Tween(Pill, 0.25, { BackgroundTransparency = PILL })
+            Tween(Pill, 0.18, { BackgroundTransparency = PILL })
         end
         local function can()
             return not Window.Maximized and not Window.Hidden and not busy
@@ -1263,14 +1320,14 @@ function Library:CreateWindow(cfg)
         Float.Size = UDim2.fromOffset(0, 0)
         Float.ImageTransparency = 1
         Float.BackgroundTransparency = 1
-        Tween(Float, 0.4, {
+        Tween(Float, 0.3, {
             Size = UDim2.fromOffset(FLOAT, FLOAT),
             ImageTransparency = 0,
             BackgroundTransparency = 0,
             }, Enum.EasingStyle.Back)
     end
     local function HideFloat()
-        Tween(Float, 0.22, {
+        Tween(Float, 0.16, {
             Size = UDim2.fromOffset(0, 0),
             ImageTransparency = 1,
             BackgroundTransparency = 1,
@@ -1308,9 +1365,9 @@ function Library:CreateWindow(cfg)
     end
     local restPos
     local function FadeIn(t)
-        local base = Root.Position
-        Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 16)
-        Tween(Root, t, { Position = base }, Enum.EasingStyle.Exponential)
+        local base = restPos or Root.Position
+        Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 14)
+        Tween(Root, t, { Position = base }, Enum.EasingStyle.Quint)
         Tween(Main, t * 0.8, { GroupTransparency = 0 }, Enum.EasingStyle.Quad)
         Tween(Shadow, t, { ImageTransparency = SHADOW })
         Tween(Pill, t, { BackgroundTransparency = PILL })
@@ -1318,8 +1375,8 @@ function Library:CreateWindow(cfg)
     local function FadeOut(t)
         restPos = Root.Position
         Tween(Root, t, {
-            Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 12),
-            }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+            Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 10),
+            }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
         Tween(Main, t, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
         Tween(Shadow, t, { ImageTransparency = 1 })
         Tween(Pill, t, { BackgroundTransparency = 1 })
@@ -1331,19 +1388,23 @@ function Library:CreateWindow(cfg)
         busy = true
         Window.Hidden = true
         Fire("Close")
-        FadeOut(0.28)
-        task.delay(0.3, function()
+        FadeOut(0.18)
+        task.delay(0.1, function()
+            if Window.Destroyed or not Window.Hidden then
+                return
+            end
+            ShowFloat()
+        end)
+        task.delay(0.19, function()
             if Window.Destroyed then
                 return
             end
+            SetAnims(false)
             if restPos then
                 Root.Position = restPos
             end
             Root.Visible = false
-            ShowFloat()
-            task.delay(0.4, function()
-                busy = false
-            end)
+            busy = false
         end)
     end
     function Window:Restore()
@@ -1352,18 +1413,19 @@ function Library:CreateWindow(cfg)
         end
         busy = true
         HideFloat()
-        task.delay(0.24, function()
-            if Window.Destroyed then
+        Window.Hidden = false
+        Root.Visible = true
+        SetAnims(true)
+        Fire("Open")
+        FadeIn(0.3)
+        task.delay(0.17, function()
+            if Window.Destroyed or Window.Hidden then
                 return
             end
             Float.Visible = false
-            Window.Hidden = false
-            Root.Visible = true
-            Fire("Open")
-            FadeIn(0.45)
-            task.delay(0.45, function()
-                busy = false
-            end)
+        end)
+        task.delay(0.3, function()
+            busy = false
         end)
     end
     function Window:ToggleMaximize()
@@ -1379,17 +1441,17 @@ function Library:CreateWindow(cfg)
             Grip.Visible = false
             local sc = UIS.Scale
             local h = math.max(MinSize.Y, (vp.Y - 110) / sc)
-            Tween(Root, 0.45, {
+            Tween(Root, 0.32, {
                 Size = UDim2.fromOffset((vp.X - 24) / sc, h),
                 Position = UDim2.fromOffset(vp.X / 2, 60 + h * sc / 2),
-                }, Enum.EasingStyle.Exponential)
+                }, Enum.EasingStyle.Quint)
         else
             Window.Maximized = false
             BuildIcon(MaxHolder, "max")
             Grip.Visible = true
-            Tween(Root, 0.45, { Size = Window.Prev.Size, Position = Window.Prev.Pos }, Enum.EasingStyle.Exponential)
+            Tween(Root, 0.32, { Size = Window.Prev.Size, Position = Window.Prev.Pos }, Enum.EasingStyle.Quint)
         end
-        task.delay(0.47, function()
+        task.delay(0.33, function()
             busy = false
         end)
     end
@@ -1409,9 +1471,14 @@ function Library:CreateWindow(cfg)
         Window.Destroyed = true
         Fire("Destroy")
         SinkOff()
-        FadeOut(0.3)
+        FadeOut(0.2)
         HideFloat()
-        task.delay(0.35, function()
+        task.delay(0.24, function()
+            for _, tw in ipairs(AnimTweens) do
+                pcall(function()
+                    tw:Cancel()
+                end)
+            end
             for _, c in ipairs(Window.Conns) do
                 pcall(function()
                     c:Disconnect()
@@ -1438,9 +1505,9 @@ function Library:CreateWindow(cfg)
         local d = currentDialog
         currentDialog = nil
         Overlay.Active = false
-        Tween(Overlay, 0.12, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-        Tween(d, 0.12, { GroupTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 6) }, Enum.EasingStyle.Quad)
-        task.delay(0.14, function()
+        Tween(Overlay, 0.1, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+        Tween(d, 0.1, { GroupTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 6) }, Enum.EasingStyle.Quad)
+        task.delay(0.11, function()
             d:Destroy()
             if not currentDialog then
                 Overlay.Visible = false
@@ -1454,7 +1521,7 @@ function Library:CreateWindow(cfg)
         end
         Overlay.Visible = true
         Overlay.Active = true
-        Tween(Overlay, 0.18, { BackgroundTransparency = 0.5 }, Enum.EasingStyle.Quad)
+        Tween(Overlay, 0.14, { BackgroundTransparency = 0.5 }, Enum.EasingStyle.Quad)
         local D = New("CanvasGroup", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.new(0.5, 0, 0.5, 12),
@@ -1550,7 +1617,7 @@ function Library:CreateWindow(cfg)
             end)
         end
         currentDialog = D
-        Tween(D, 0.22, { GroupTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quint)
+        Tween(D, 0.18, { GroupTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quint)
     end
     BtnClose.MouseButton1Click:Connect(function()
         Window:Dialog({
@@ -1767,10 +1834,10 @@ function Library:CreateWindow(cfg)
         local xh = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = xb })
         BuildIcon(xh, "close", 8)
         xb.MouseEnter:Connect(function()
-            Tween(xb, 0.15, { BackgroundTransparency = 0.88 })
+            Tween(xb, 0.12, { BackgroundTransparency = 0.88 })
         end)
         xb.MouseLeave:Connect(function()
-            Tween(xb, 0.15, { BackgroundTransparency = 1 })
+            Tween(xb, 0.12, { BackgroundTransparency = 1 })
         end)
         local closing = false
         local obj = {}
@@ -1785,16 +1852,16 @@ function Library:CreateWindow(cfg)
                     break
                 end
             end
-            Tween(card, 0.25, {
+            Tween(card, 0.2, {
                 GroupTransparency = 1,
                 Position = slideOffset(),
                 }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
-            task.delay(0.26, function()
+            task.delay(0.21, function()
                 if not wrap.Parent then
                     return
                 end
-                Tween(wrap, 0.22, { Size = UDim2.new(1, 0, 0, 0) })
-                task.delay(0.24, function()
+                Tween(wrap, 0.18, { Size = UDim2.new(1, 0, 0, 0) })
+                task.delay(0.19, function()
                     wrap:Destroy()
                 end)
             end)
@@ -1805,7 +1872,7 @@ function Library:CreateWindow(cfg)
         if #activeToasts > 4 then
             activeToasts[1].Close()
         end
-        Tween(card, 0.4, { GroupTransparency = 0, Position = UDim2.new(0, 0, 0, 0) }, Enum.EasingStyle.Quint)
+        Tween(card, 0.3, { GroupTransparency = 0, Position = UDim2.new(0, 0, 0, 0) }, Enum.EasingStyle.Quint)
         task.delay(dur, Close)
         return obj
     end
@@ -1950,7 +2017,7 @@ function Library:CreateWindow(cfg)
                 for _, d in ipairs(wrap:GetDescendants()) do
                     grab(d)
                 end
-                Tween(wrap, 0.2, { BackgroundTransparency = 0.45 })
+                Tween(wrap, 0.16, { BackgroundTransparency = 0.45 })
                 title.TextTransparency = 0.5
                 desc.TextTransparency = 0.5
             elseif saved then
@@ -1964,7 +2031,7 @@ function Library:CreateWindow(cfg)
                     end
                 end
                 saved = nil
-                Tween(wrap, 0.2, { BackgroundTransparency = 0 })
+                Tween(wrap, 0.16, { BackgroundTransparency = 0 })
                 title.TextTransparency = 0
                 desc.TextTransparency = 0
             end
@@ -1976,11 +2043,11 @@ function Library:CreateWindow(cfg)
             local st = wrap:FindFirstChildOfClass("UIStroke")
             if st then
                 st.Transparency = 0.1
-                Tween(st, 0.9, { Transparency = 0.92 })
+                Tween(st, 0.7, { Transparency = 0.92 })
             end
             local base = wrap.BackgroundColor3
             wrap.BackgroundColor3 = Color3.fromHex("#26272c")
-            Tween(wrap, 0.9, { BackgroundColor3 = base })
+            Tween(wrap, 0.7, { BackgroundColor3 = base })
         end
         function obj:Destroy()
             wrap:Destroy()
@@ -2254,16 +2321,16 @@ function Library:CreateWindow(cfg)
             HoverEl(f, bg, base, over)
             local ps = New("UIScale", { Scale = 1, Parent = f })
             f.MouseButton1Down:Connect(function()
-                Tween(ps, 0.08, { Scale = 0.985 })
+                Tween(ps, 0.06, { Scale = 0.985 })
             end)
             local function releasePress()
-                Tween(ps, 0.22, { Scale = 1 }, Enum.EasingStyle.Back)
+                Tween(ps, 0.18, { Scale = 1 }, Enum.EasingStyle.Back)
             end
             f.MouseButton1Up:Connect(releasePress)
             f.MouseLeave:Connect(releasePress)
             local function trigger()
                 bg.BackgroundColor3 = press
-                Tween(bg, 0.3, { BackgroundColor3 = over })
+                Tween(bg, 0.22, { BackgroundColor3 = over })
                 Safe(cfg.Callback)
             end
             f.MouseButton1Click:Connect(trigger)
@@ -2442,7 +2509,7 @@ function Library:CreateWindow(cfg)
                 end
                 ch.Visible = false
                 render = function(anim)
-                    local t = anim and 0.2 or 0
+                    local t = anim and 0.15 or 0
                     Tween(box, t, { BackgroundColor3 = state and Theme.Accent or Theme.Bg })
                     Tween(bst, t, { Transparency = state and 1 or 0.7 })
                     ch.Visible = state
@@ -2468,7 +2535,7 @@ function Library:CreateWindow(cfg)
                 Corner(knob, 6)
                 local pressed = false
                 render = function(anim)
-                    local t = anim and 0.22 or 0
+                    local t = anim and 0.18 or 0
                     local w = pressed and 14 or 11
                     Tween(track, t, { BackgroundColor3 = state and Theme.Accent or Theme.Off })
                     Tween(knob, t, {
@@ -2630,9 +2697,13 @@ function Library:CreateWindow(cfg)
             end
             local function render(anim)
                 local r = (max == min) and 0 or (value - min) / (max - min)
-                local t = anim and 0.08 or 0
-                Tween(fill, t, { Size = UDim2.fromScale(r, 1) })
-                Tween(knob, t, { Position = UDim2.fromScale(r, 0.5) })
+                if anim then
+                    fill.Size = UDim2.fromScale(r, 1)
+                    knob.Position = UDim2.fromScale(r, 0.5)
+                else
+                    fill.Size = UDim2.fromScale(r, 1)
+                    knob.Position = UDim2.fromScale(r, 0.5)
+                end
                 valLabel.Text = fmt(value)
                 bubbleText.Text = fmt(value)
             end
@@ -2662,9 +2733,9 @@ function Library:CreateWindow(cfg)
                     then
                     dragging = true
                     scroller.ScrollingEnabled = false
-                    Tween(knob, 0.15, { Size = UDim2.fromOffset(17, 17) }, Enum.EasingStyle.Back)
-                    Tween(bubble, 0.15, { BackgroundTransparency = 0 })
-                    Tween(bubbleText, 0.15, { TextTransparency = 0 })
+                    Tween(knob, 0.12, { Size = UDim2.fromOffset(17, 17) }, Enum.EasingStyle.Back)
+                    Tween(bubble, 0.12, { BackgroundTransparency = 0 })
+                    Tween(bubbleText, 0.12, { TextTransparency = 0 })
                     SinkOn()
                     fromX(input.Position.X)
                     local c
@@ -2672,9 +2743,9 @@ function Library:CreateWindow(cfg)
                         if input.UserInputState == Enum.UserInputState.End then
                             dragging = false
                             scroller.ScrollingEnabled = true
-                            Tween(knob, 0.2, { Size = UDim2.fromOffset(13, 13) })
-                            Tween(bubble, 0.2, { BackgroundTransparency = 1 })
-                            Tween(bubbleText, 0.2, { TextTransparency = 1 })
+                            Tween(knob, 0.16, { Size = UDim2.fromOffset(13, 13) })
+                            Tween(bubble, 0.16, { BackgroundTransparency = 1 })
+                            Tween(bubbleText, 0.16, { TextTransparency = 1 })
                             SinkOff()
                             c:Disconnect()
                         end
@@ -2749,13 +2820,13 @@ function Library:CreateWindow(cfg)
             Corner(box, 8)
             local st = Stroke(box, 0.9)
             box.Focused:Connect(function()
-                Tween(st, 0.15, { Transparency = 0.45 })
+                Tween(st, 0.12, { Transparency = 0.45 })
             end)
             box.FocusLost:Connect(function(enter)
                 if cfg.Numeric then
                     box.Text = box.Text:gsub("[^%d%.%-]", "")
                 end
-                Tween(st, 0.2, { Transparency = 0.9 })
+                Tween(st, 0.16, { Transparency = 0.9 })
                 Safe(cfg.Callback, box.Text, enter)
             end)
             HoverEl(f, bg, Theme.Element, Theme.ElementHover)
@@ -2791,7 +2862,7 @@ function Library:CreateWindow(cfg)
             FitLabel(btn, 9)
             local function refresh()
                 btn.Text = listening and "..." or (key == Enum.KeyCode.Unknown and "Ninguna" or key.Name)
-                Tween(st, 0.15, { Transparency = listening and 0.4 or 0.9 })
+                Tween(st, 0.12, { Transparency = listening and 0.4 or 0.9 })
             end
             refresh()
             HoverEl(f, bg, Theme.Element, Theme.ElementHover)
@@ -2966,12 +3037,12 @@ function Library:CreateWindow(cfg)
                         Corner(b, 7)
                         b.MouseEnter:Connect(function()
                             if not selected[v] then
-                                Tween(b, 0.12, { BackgroundColor3 = Color3.fromHex("#111113") })
+                                Tween(b, 0.1, { BackgroundColor3 = Color3.fromHex("#111113") })
                             end
                         end)
                         b.MouseLeave:Connect(function()
                             if not selected[v] then
-                                Tween(b, 0.12, { BackgroundColor3 = Theme.Bg })
+                                Tween(b, 0.1, { BackgroundColor3 = Theme.Bg })
                             end
                         end)
                         b.MouseButton1Click:Connect(function()
@@ -2992,21 +3063,21 @@ function Library:CreateWindow(cfg)
                     end
                 end
                 if open then
-                    Tween(list, 0.15, { Size = UDim2.new(1, 0, 0, height()) })
+                    Tween(list, 0.12, { Size = UDim2.new(1, 0, 0, height()) })
                 end
             end
             function obj:Open()
                 open = true
                 list.Visible = true
                 search.Visible = searchable
-                Tween(list, 0.25, { Size = UDim2.new(1, 0, 0, height()) })
-                Tween(chev, 0.25, { Rotation = 180 })
+                Tween(list, 0.2, { Size = UDim2.new(1, 0, 0, height()) })
+                Tween(chev, 0.2, { Rotation = 180 })
             end
             function obj:Close()
                 open = false
-                Tween(list, 0.22, { Size = UDim2.new(1, 0, 0, 0) })
-                Tween(chev, 0.22, { Rotation = 0 })
-                task.delay(0.23, function()
+                Tween(list, 0.18, { Size = UDim2.new(1, 0, 0, 0) })
+                Tween(chev, 0.18, { Rotation = 0 })
+                task.delay(0.19, function()
                     if not open then
                         list.Visible = false
                         search.Visible = false
@@ -3209,10 +3280,10 @@ function Library:CreateWindow(cfg)
                 open = not open
                 if open then
                     panel.Visible = true
-                    Tween(panel, 0.28, { Size = UDim2.new(1, 0, 0, PH + 38) })
+                    Tween(panel, 0.22, { Size = UDim2.new(1, 0, 0, PH + 38) })
                 else
-                    Tween(panel, 0.22, { Size = UDim2.new(1, 0, 0, 0) })
-                    task.delay(0.23, function()
+                    Tween(panel, 0.18, { Size = UDim2.new(1, 0, 0, 0) })
+                    task.delay(0.19, function()
                         if not open then
                             panel.Visible = false
                         end
@@ -3376,15 +3447,15 @@ function Library:CreateWindow(cfg)
                 end
                 busyG = true
                 opened = o
-                Tween(chevH, 0.25, { Rotation = o and 180 or 0 })
+                Tween(chevH, 0.2, { Rotation = o and 180 or 0 })
                 if o then
                     content.AutomaticSize = Enum.AutomaticSize.None
                     content.Size = UDim2.new(1, 0, 0, 0)
                     content.ClipsDescendants = true
                     content.Visible = true
                     task.wait()
-                    Tween(content, 0.28, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y) })
-                    task.delay(0.3, function()
+                    Tween(content, 0.22, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y) })
+                    task.delay(0.24, function()
                         content.AutomaticSize = Enum.AutomaticSize.Y
                         content.Size = UDim2.new(1, 0, 0, 0)
                         content.ClipsDescendants = false
@@ -3395,8 +3466,8 @@ function Library:CreateWindow(cfg)
                     content.AutomaticSize = Enum.AutomaticSize.None
                     content.Size = UDim2.new(1, 0, 0, hgt)
                     content.ClipsDescendants = true
-                    Tween(content, 0.24, { Size = UDim2.new(1, 0, 0, 0) })
-                    task.delay(0.26, function()
+                    Tween(content, 0.2, { Size = UDim2.new(1, 0, 0, 0) })
+                    task.delay(0.21, function()
                         content.Visible = false
                         busyG = false
                     end)
@@ -3555,25 +3626,25 @@ function Library:CreateWindow(cfg)
                 return
             end
             self.Selected = true
-            Tween(TabBg, 0.3, { BackgroundTransparency = 0.86 })
-            Tween(label, 0.2, { TextColor3 = Theme.Text, Position = UDim2.new(0, labelX, 0, labelY) })
+            Tween(TabBg, 0.2, { BackgroundTransparency = 0.86 })
+            Tween(label, 0.15, { TextColor3 = Theme.Text, Position = UDim2.new(0, labelX, 0, labelY) })
             if chip then
-                Tween(iconImg, 0.2, { ImageColor3 = Theme.Text })
+                Tween(iconImg, 0.15, { ImageColor3 = Theme.Text })
             end
-            Page.Position = UDim2.fromOffset(0, 18)
+            Page.Position = UDim2.fromOffset(0, 10)
             Page.Visible = true
-            Tween(Page, 0.5, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Exponential)
+            Tween(Page, 0.26, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
         end
         function Tab:_Deselect()
             if not self.Selected then
                 return
             end
             self.Selected = false
-            Tween(TabBg, 0.2, { BackgroundTransparency = 1 })
-            Tween(label, 0.2, { TextColor3 = Theme.Sub })
+            Tween(TabBg, 0.15, { BackgroundTransparency = 1 })
+            Tween(label, 0.15, { TextColor3 = Theme.Sub })
             if chip then
-                Tween(chip, 0.2, { BackgroundTransparency = 1 })
-                Tween(iconImg, 0.2, { ImageColor3 = Theme.Sub })
+                Tween(chip, 0.15, { BackgroundTransparency = 1 })
+                Tween(iconImg, 0.15, { ImageColor3 = Theme.Sub })
             end
             Page.Visible = false
         end
@@ -3585,11 +3656,11 @@ function Library:CreateWindow(cfg)
         end
         function Tab:Lock()
             Tab.Locked = true
-            Tween(label, 0.2, { TextTransparency = 0.55 })
+            Tween(label, 0.15, { TextTransparency = 0.55 })
         end
         function Tab:Unlock()
             Tab.Locked = false
-            Tween(label, 0.2, { TextTransparency = 0 })
+            Tween(label, 0.15, { TextTransparency = 0 })
         end
         function Tab:Destroy()
             for i, t in ipairs(Window.Tabs) do
@@ -3603,14 +3674,14 @@ function Library:CreateWindow(cfg)
         end
         btn.MouseEnter:Connect(function()
             if not Tab.Selected then
-                Tween(TabBg, 0.2, { BackgroundTransparency = 0.95 })
-                Tween(label, 0.15, { Position = UDim2.new(0, labelX + 2, 0, labelY), TextColor3 = Theme.Text })
+                Tween(TabBg, 0.14, { BackgroundTransparency = 0.95 })
+                Tween(label, 0.12, { Position = UDim2.new(0, labelX + 2, 0, labelY), TextColor3 = Theme.Text })
             end
         end)
         btn.MouseLeave:Connect(function()
             if not Tab.Selected then
-                Tween(TabBg, 0.25, { BackgroundTransparency = 1 })
-                Tween(label, 0.15, { Position = UDim2.new(0, labelX, 0, labelY), TextColor3 = Theme.Sub })
+                Tween(TabBg, 0.18, { BackgroundTransparency = 1 })
+                Tween(label, 0.12, { Position = UDim2.new(0, labelX, 0, labelY), TextColor3 = Theme.Sub })
             end
         end)
         AttachGlow(btn, TabBg)
@@ -3774,10 +3845,10 @@ function Library:CreateWindow(cfg)
             end
         end
         head.MouseEnter:Connect(function()
-            Tween(label, 0.15, { TextColor3 = Theme.Text })
+            Tween(label, 0.12, { TextColor3 = Theme.Text })
         end)
         head.MouseLeave:Connect(function()
-            Tween(label, 0.2, { TextColor3 = Theme.Sub })
+            Tween(label, 0.16, { TextColor3 = Theme.Sub })
         end)
         local content = New("Frame", {
             BackgroundTransparency = 1,
@@ -3799,15 +3870,15 @@ function Library:CreateWindow(cfg)
             end
             busySec = true
             opened = o
-            Tween(chev, 0.25, { Rotation = o and 0 or -90 })
+            Tween(chev, 0.2, { Rotation = o and 0 or -90 })
             if o then
                 content.AutomaticSize = Enum.AutomaticSize.None
                 content.Size = UDim2.new(1, 0, 0, 0)
                 content.ClipsDescendants = true
                 content.Visible = true
                 task.wait()
-                Tween(content, 0.3, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y) }, Enum.EasingStyle.Quint)
-                task.delay(0.32, function()
+                Tween(content, 0.24, { Size = UDim2.new(1, 0, 0, layout.AbsoluteContentSize.Y) }, Enum.EasingStyle.Quint)
+                task.delay(0.26, function()
                     content.AutomaticSize = Enum.AutomaticSize.Y
                     content.Size = UDim2.new(1, 0, 0, 0)
                     content.ClipsDescendants = false
@@ -3818,8 +3889,8 @@ function Library:CreateWindow(cfg)
                 content.AutomaticSize = Enum.AutomaticSize.None
                 content.Size = UDim2.new(1, 0, 0, hgt)
                 content.ClipsDescendants = true
-                Tween(content, 0.26, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint)
-                task.delay(0.28, function()
+                Tween(content, 0.2, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint)
+                task.delay(0.22, function()
                     content.Visible = false
                     busySec = false
                 end)
@@ -3852,7 +3923,7 @@ function Library:CreateWindow(cfg)
         return Section
     end
     task.defer(function()
-        FadeIn(0.5)
+        FadeIn(0.4)
     end)
     return Window
 end
