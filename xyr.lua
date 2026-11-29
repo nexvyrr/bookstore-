@@ -71,6 +71,7 @@ local Fonts = {
 Library.Theme = Theme
 Library.Fonts = Fonts
 local AnimTweens = {}
+local AnimOn = false
 local ActiveTweens = setmetatable({}, { __mode = "k" })
 local function New(class, props, children)
     local o = Instance.new(class)
@@ -116,7 +117,7 @@ local function Chrome(label, animate)
         }),
         Parent = label,
     })
-    if animate then
+    if animate and AnimOn then
         g.Offset = Vector2.new(0, -0.18)
         local tw = TweenService:Create(
             g,
@@ -137,12 +138,19 @@ local function Stop(o)
     end
 end
 local function Tween(o, t, props, style, dir)
-    local names = {}
+    local key, n = nil, 0
     for k in pairs(props) do
-        names[#names + 1] = k
+        n = n + 1
+        key = k
     end
-    table.sort(names)
-    local key = table.concat(names, "|")
+    if n > 1 then
+        local names = {}
+        for k in pairs(props) do
+            names[#names + 1] = k
+        end
+        table.sort(names)
+        key = table.concat(names, "|")
+    end
     local bucket = ActiveTweens[o]
     if not bucket then
         bucket = {}
@@ -151,6 +159,13 @@ local function Tween(o, t, props, style, dir)
     local prev = bucket[key]
     if prev then
         prev:Cancel()
+        bucket[key] = nil
+    end
+    if not t or t <= 0 then
+        for k, v in pairs(props) do
+            o[k] = v
+        end
+        return nil
     end
     local tw = TweenService:Create(
         o,
@@ -166,6 +181,7 @@ local function FitText(label, minSize, scaleFn)
     local base = label.TextSize
     local busy = false
     local pending = false
+    local lastW, lastText
     local function fit()
         if busy then
             return
@@ -174,9 +190,13 @@ local function FitText(label, minSize, scaleFn)
         if w <= 0 then
             return
         end
-        busy = true
-        w = w / (scaleFn and scaleFn() or 1)
+        w = w / math.max(scaleFn and scaleFn() or 1, 0.01)
         local text = label.RichText and Plain(label.Text) or label.Text
+        if lastText == text and lastW and math.abs(lastW - w) < 1.5 then
+            return
+        end
+        lastW, lastText = w, text
+        busy = true
         local function width(sz)
             return TextService:GetTextSize(text, sz, label.Font, Vector2.new(10000, 1000)).X
         end
@@ -288,22 +308,56 @@ end
 local function AttachGlow() end
 local IconsLib
 do
-    for _, url in ipairs({
-        "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua",
-        "https://raw.githubusercontent.com/Footagesus/Icons/main/Main.lua",
-    }) do
-        local ok, res = pcall(function()
-            return loadstring(game:HttpGet(url))()
-        end)
-        if ok and type(res) == "table" and type(res.Icon) == "function" then
-            IconsLib = res
-            pcall(function()
-                if IconsLib.SetIconsType then
-                    IconsLib.SetIconsType("lucide")
-                end
-            end)
-            break
+    local ICONS_CACHE = "NexvyrHub_IconsCache.lua"
+    local function tryLoad(code)
+        if type(code) ~= "string" or #code == 0 then
+            return nil
         end
+        local fn = loadstring(code)
+        if not fn then
+            return nil
+        end
+        local ok, res = pcall(fn)
+        if ok and type(res) == "table" and type(res.Icon) == "function" then
+            return res
+        end
+        return nil
+    end
+    if isfile and readfile then
+        local okF, exists = pcall(isfile, ICONS_CACHE)
+        if okF and exists then
+            local okR, code = pcall(readfile, ICONS_CACHE)
+            if okR then
+                IconsLib = tryLoad(code)
+            end
+        end
+    end
+    if not IconsLib then
+        for _, url in ipairs({
+            "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua",
+            "https://raw.githubusercontent.com/Footagesus/Icons/main/Main.lua",
+        }) do
+            local okG, code = pcall(function()
+                return game:HttpGet(url)
+            end)
+            if okG then
+                local res = tryLoad(code)
+                if res then
+                    IconsLib = res
+                    if writefile then
+                        pcall(writefile, ICONS_CACHE, code)
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if IconsLib then
+        pcall(function()
+            if IconsLib.SetIconsType then
+                IconsLib.SetIconsType("lucide")
+            end
+        end)
     end
 end
 local ImageCache = {}
@@ -632,6 +686,7 @@ end
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
     table.clear(AnimTweens)
+    AnimOn = cfg.Animations == true
     do
         local t = cfg.Theme
         if type(t) == "string" then
@@ -832,7 +887,6 @@ function Library:CreateWindow(cfg)
         Parent = Root,
     })
     Corner(Main, cfg.Radius or 16)
-    local MainScale = New("UIScale", { Scale = 0.9, Parent = Main })
     local MainStroke = New("UIStroke", {
         Color = Theme.Text,
         Thickness = 1.2,
@@ -855,7 +909,7 @@ function Library:CreateWindow(cfg)
         }),
         Parent = MainStroke,
     })
-    do
+    if AnimOn then
         local tw = TweenService:Create(
             MainStrokeGradient,
             TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, 0),
@@ -874,7 +928,7 @@ function Library:CreateWindow(cfg)
             Parent = Main,
         })
         local function Glow(cx, cy, color, dia, strength)
-            local layers = 12
+            local layers = 6
             local tr = 1 - strength / layers
             for k = 0, layers - 1 do
                 local d = dia * math.sqrt(1 - k / layers)
@@ -1432,10 +1486,8 @@ function Library:CreateWindow(cfg)
         local base = restPos or Root.Position
         Stop(Root)
         Stop(Main)
-        Stop(MainScale)
         Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 26)
         Tween(Root, t, { Position = base }, Enum.EasingStyle.Quint)
-        Tween(MainScale, t, { Scale = 1 }, Enum.EasingStyle.Quint)
         Tween(Main, t * 0.7, { GroupTransparency = 0 }, Enum.EasingStyle.Sine)
         Tween(Shadow, t, { ImageTransparency = SHADOW }, Enum.EasingStyle.Sine)
         Tween(Pill, t, { BackgroundTransparency = PILL })
@@ -1445,7 +1497,6 @@ function Library:CreateWindow(cfg)
         Tween(Root, t, {
             Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 18),
             }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
-        Tween(MainScale, t, { Scale = 0.9 }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
         Tween(Main, t, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
         Tween(Shadow, t, { ImageTransparency = 1 }, Enum.EasingStyle.Sine)
         Tween(Pill, t * 0.6, { BackgroundTransparency = 1 })
@@ -1457,14 +1508,14 @@ function Library:CreateWindow(cfg)
         busy = true
         Window.Hidden = true
         Fire("Close")
-        FadeOut(0.3)
-        task.delay(0.16, function()
+        FadeOut(0.2)
+        task.delay(0.1, function()
             if Window.Destroyed or not Window.Hidden then
                 return
             end
             ShowFloat()
         end)
-        task.delay(0.31, function()
+        task.delay(0.21, function()
             if Window.Destroyed then
                 return
             end
@@ -1486,14 +1537,14 @@ function Library:CreateWindow(cfg)
         Root.Visible = true
         SetAnims(true)
         Fire("Open")
-        FadeIn(0.5)
+        FadeIn(0.3)
         task.delay(0.17, function()
             if Window.Destroyed or Window.Hidden then
                 return
             end
             Float.Visible = false
         end)
-        task.delay(0.5, function()
+        task.delay(0.32, function()
             busy = false
         end)
     end
@@ -1960,7 +2011,7 @@ function Library:CreateWindow(cfg)
     end
     local function ElementBase(tab, cfg, rightW, class, noLead)
         tab._order = tab._order + 1
-        local slot = New("CanvasGroup", {
+        local slot = New("Frame", {
             Name = "Slot",
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
@@ -1985,11 +2036,6 @@ function Library:CreateWindow(cfg)
         end
         Corner(f, ER)
         Stroke(f, 0.88)
-        New("UIGradient", {
-            Rotation = 90,
-            Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromHex("#e4e6ea")),
-            Parent = f,
-        })
         New("UIPadding", {
             PaddingTop = UDim.new(0, 12),
             PaddingBottom = UDim.new(0, 12),
@@ -2202,7 +2248,7 @@ function Library:CreateWindow(cfg)
             cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
             self._order = self._order + 1
             local sub = cfg.Subtitle or cfg.Desc
-            local h = New("CanvasGroup", {
+            local h = New("Frame", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 0),
                 AutomaticSize = Enum.AutomaticSize.Y,
@@ -3530,9 +3576,13 @@ function Library:CreateWindow(cfg)
                     Parent = cell,
                 })
                 cells[i] = { stroke = stroke, label = label }
+                local rawId = tostring(item.Image or ""):match("^%s*(%d+)%s*$")
+                if rawId then
+                    img.Image = "rbxthumb://type=Asset&id=" .. rawId .. "&w=150&h=150"
+                end
                 LoadImageId(item.Image, function(url)
                     item.Url = url
-                    if img.Parent then
+                    if img.Parent and not (rawId and tostring(url):find("^rbxthumb://")) then
                         SetImage(img, url)
                     end
                     if item._fired and selected == i then
@@ -3550,7 +3600,7 @@ function Library:CreateWindow(cfg)
             cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
             self._order = self._order + 1
             local opened = cfg.Opened ~= false
-            local wrap = New("CanvasGroup", {
+            local wrap = New("Frame", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 0),
                 AutomaticSize = Enum.AutomaticSize.Y,
@@ -3824,29 +3874,21 @@ function Library:CreateWindow(cfg)
             self._tok = self._tok + 1
             local tok = self._tok
             local list = self._slots
+            local ENTER_MAX = 10
             for i, e in ipairs(list) do
-                Stop(e.slot)
-                if i <= 24 then
-                    e.slot.GroupTransparency = 1
-                    if e.inner then
-                        Stop(e.inner)
-                        e.inner.Position = UDim2.fromOffset(44, 0)
-                    end
-                else
-                    e.slot.GroupTransparency = 0
+                if e.inner then
+                    Stop(e.inner)
+                    e.inner.Position = i <= ENTER_MAX and UDim2.fromOffset(28, 0) or UDim2.fromOffset(0, 0)
                 end
             end
             Page.Visible = true
             for i, e in ipairs(list) do
-                if i <= 24 then
-                    task.delay(math.min(0.05 + (i - 1) * 0.06, 0.85), function()
+                if i <= ENTER_MAX and e.inner then
+                    task.delay((i - 1) * 0.03, function()
                         if self._tok ~= tok or not e.slot.Parent then
                             return
                         end
-                        Tween(e.slot, 0.45, { GroupTransparency = 0 }, Enum.EasingStyle.Sine)
-                        if e.inner then
-                            Tween(e.inner, 0.62, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
-                        end
+                        Tween(e.inner, 0.32, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
                     end)
                 end
             end
@@ -3858,8 +3900,6 @@ function Library:CreateWindow(cfg)
             self.Selected = false
             self._tok = self._tok + 1
             for _, e in ipairs(self._slots) do
-                Stop(e.slot)
-                e.slot.GroupTransparency = 0
                 if e.inner then
                     Stop(e.inner)
                     e.inner.Position = UDim2.fromOffset(0, 0)
@@ -4148,7 +4188,7 @@ function Library:CreateWindow(cfg)
         return Section
     end
     task.defer(function()
-        FadeIn(0.6)
+        FadeIn(0.35)
     end)
     return Window
 end
