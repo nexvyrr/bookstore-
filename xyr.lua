@@ -176,6 +176,92 @@ local function Tween(o, t, props, style, dir)
     tw:Play()
     return tw
 end
+local function Snapshot(root)
+    local snap = {}
+    local function add(inst, prop)
+        local ok, v = pcall(function()
+            return inst[prop]
+        end)
+        if ok and type(v) == "number" and v < 1 then
+            snap[#snap + 1] = { inst, prop, v }
+        end
+    end
+    local function scan(d)
+        if d:IsA("GuiObject") then
+            add(d, "BackgroundTransparency")
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                add(d, "TextTransparency")
+            elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                add(d, "ImageTransparency")
+            elseif d:IsA("ScrollingFrame") then
+                add(d, "ScrollBarImageTransparency")
+            end
+        elseif d:IsA("UIStroke") or d:IsA("Decal") or d:IsA("Texture") then
+            add(d, "Transparency")
+        end
+    end
+    scan(root)
+    for _, d in ipairs(root:GetDescendants()) do
+        scan(d)
+    end
+    return snap
+end
+local function Reveal(e, delay, dur, rise, out)
+    if e._rv then
+        e._rv()
+    end
+    local snap = Snapshot(e.slot)
+    local alive = true
+    local nv = Instance.new("NumberValue")
+    local tw, conn
+    local function apply(a)
+        local k = 1 - a
+        for _, s in ipairs(snap) do
+            s[1][s[2]] = s[3] + (1 - s[3]) * k
+        end
+        if e.inner then
+            e.inner.Position = UDim2.fromOffset(0, rise * k)
+        end
+    end
+    local function finish()
+        if not alive then
+            return
+        end
+        alive = false
+        e._rv = nil
+        if conn then
+            conn:Disconnect()
+        end
+        if tw then
+            tw:Cancel()
+        end
+        nv:Destroy()
+        if not out then
+            for _, s in ipairs(snap) do
+                s[1][s[2]] = s[3]
+            end
+            if e.inner then
+                e.inner.Position = UDim2.fromOffset(0, 0)
+            end
+        end
+    end
+    e._rv = finish
+    nv.Value = out and 1 or 0
+    apply(nv.Value)
+    task.delay(delay, function()
+        if not alive then
+            return
+        end
+        conn = nv.Changed:Connect(apply)
+        tw = TweenService:Create(
+            nv,
+            TweenInfo.new(dur, out and Enum.EasingStyle.Quad or Enum.EasingStyle.Quint, out and Enum.EasingDirection.In or Enum.EasingDirection.Out),
+            { Value = out and 0 or 1 }
+        )
+        tw.Completed:Connect(finish)
+        tw:Play()
+    end)
+end
 local function FitText(label, minSize, scaleFn)
     minSize = minSize or 9
     local base = label.TextSize
@@ -238,6 +324,49 @@ local function Stroke(o, tr, th)
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         Parent = o,
     })
+end
+local function Equalizer(parent, h)
+    local holder = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(13, h),
+        Parent = parent,
+    })
+    local bars, tws = {}, {}
+    local speeds = { 0.42, 0.56, 0.48 }
+    local peaks = { 1, 0.65, 0.85 }
+    for i = 1, 3 do
+        bars[i] = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, (i - 1) * 5, 1, 0),
+            Size = UDim2.fromOffset(3, 3),
+            BackgroundColor3 = Theme.Accent,
+            BorderSizePixel = 0,
+            Parent = holder,
+        })
+        Corner(bars[i], 1)
+    end
+    local eq = { frame = holder }
+    function eq.set(on)
+        for i, b in ipairs(bars) do
+            if tws[i] then
+                tws[i]:Cancel()
+                tws[i] = nil
+            end
+            if on then
+                b.Size = UDim2.fromOffset(3, 3)
+                local tw = TweenService:Create(
+                    b,
+                    TweenInfo.new(speeds[i], Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, (i - 1) * 0.11),
+                    { Size = UDim2.fromOffset(3, math.floor(h * peaks[i])) }
+                )
+                tws[i] = tw
+                tw:Play()
+            else
+                Tween(b, 0.18, { Size = UDim2.fromOffset(3, 3) }, Enum.EasingStyle.Quint)
+            end
+        end
+    end
+    return eq
 end
 local function Safe(cb, ...)
     if type(cb) ~= "function" then
@@ -738,6 +867,8 @@ function Library:CreateWindow(cfg)
         Destroyed = false,
         NotificationsEnabled = cfg.Notifications ~= false,
         _cb = { Open = {}, Close = {}, Destroy = {} },
+        _toggles = {},
+        _dd = {},
     }
     function Window:SetNotifications(enabled)
         Window.NotificationsEnabled = enabled ~= false
@@ -1538,6 +1669,11 @@ function Library:CreateWindow(cfg)
         SetAnims(true)
         Fire("Open")
         FadeIn(0.3)
+        for _, t in ipairs(Window.Tabs) do
+            if t.Selected then
+                t:_Replay(0.1)
+            end
+        end
         task.delay(0.17, function()
             if Window.Destroyed or Window.Hidden then
                 return
@@ -1589,23 +1725,68 @@ function Library:CreateWindow(cfg)
             return
         end
         Window.Destroyed = true
+        for _, t in ipairs(Window._toggles) do
+            pcall(function()
+                if t:Get() then
+                    t:Set(false)
+                end
+            end)
+        end
         Fire("Destroy")
         SinkOff()
-        FadeOut(0.42)
-        HideFloat()
-        task.delay(0.46, function()
+        for _, c in ipairs(Window.Conns) do
+            pcall(function()
+                c:Disconnect()
+            end)
+        end
+        table.clear(Window.Conns)
+        local function finalize()
             for _, tw in ipairs(AnimTweens) do
                 pcall(function()
                     tw:Cancel()
                 end)
             end
-            for _, c in ipairs(Window.Conns) do
-                pcall(function()
-                    c:Disconnect()
-                end)
+            table.clear(AnimTweens)
+            pcall(function()
+                Gui:Destroy()
+            end)
+            if Library.LastWindow == Window then
+                Library.LastWindow = nil
             end
-            Gui:Destroy()
-        end)
+            for k, v in pairs(DefaultTheme) do
+                Theme[k] = v
+            end
+            table.clear(Window.Tabs)
+            table.clear(Window._toggles)
+            table.clear(Window._dd)
+            for _, l in pairs(Window._cb) do
+                table.clear(l)
+            end
+        end
+        if Window.Hidden or not Root.Visible then
+            finalize()
+            return
+        end
+        local T = 0.26
+        for _, t in ipairs(Window.Tabs) do
+            if t.Selected then
+                for i, e in ipairs(t._slots) do
+                    if i <= 10 and e.slot.Parent then
+                        Reveal(e, math.min((i - 1) * 0.02, 0.1), 0.16, 8, true)
+                    end
+                end
+            end
+        end
+        HideFloat()
+        local base = Root.Position
+        Tween(Root, T, {
+            Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 14),
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        Tween(UIS, T, { Scale = UIS.Scale * 0.95 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        Tween(Main, T * 0.9, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+        Tween(Shadow, T, { ImageTransparency = 1 }, Enum.EasingStyle.Sine)
+        Tween(Pill, T * 0.6, { BackgroundTransparency = 1 })
+        task.delay(T + 0.02, finalize)
     end
     local Overlay = New("Frame", {
         Size = UDim2.fromScale(1, 1),
@@ -2106,6 +2287,14 @@ function Library:CreateWindow(cfg)
             LayoutOrder = 2,
             Parent = holder,
         })
+        local entry = tab._slots[#tab._slots]
+        if tab.Selected and not Window.Hidden then
+            task.defer(function()
+                if entry and entry.slot.Parent and not Window.Destroyed then
+                    Reveal(entry, 0.02, 0.5, 14)
+                end
+            end)
+        end
         return f, title, desc, row, f, f
     end
     local function Finish(obj, wrap, title, desc, cfg)
@@ -2241,6 +2430,105 @@ function Library:CreateWindow(cfg)
                 onChange(xr(input.Position.X), y)
             end
         end)
+    end
+    local function MakeBar(parent, pos, size, scroller, onChange, onCommit)
+        local hit = New("TextButton", {
+            Text = "",
+            AutoButtonColor = false,
+            BackgroundTransparency = 1,
+            Position = pos,
+            Size = size,
+            Parent = parent,
+        })
+        local track = New("Frame", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.new(1, 0, 0, 4),
+            BackgroundColor3 = Theme.Off,
+            BorderSizePixel = 0,
+            Parent = hit,
+        })
+        Corner(track, 3)
+        local fill = New("Frame", {
+            Size = UDim2.fromScale(0, 1),
+            BackgroundColor3 = Theme.Text,
+            BorderSizePixel = 0,
+            Parent = track,
+        })
+        Corner(fill, 3)
+        local knob = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(1, 0, 0.5, 0),
+            Size = UDim2.fromOffset(0, 0),
+            BackgroundColor3 = Theme.Text,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = fill,
+        })
+        Corner(knob, 8)
+        local hov, dragging, frac = false, false, 0
+        local function look()
+            local big = hov or dragging
+            Tween(knob, 0.18, { Size = big and UDim2.fromOffset(12, 12) or UDim2.fromOffset(0, 0) }, big and Enum.EasingStyle.Back or Enum.EasingStyle.Quint)
+            Tween(track, 0.16, { Size = UDim2.new(1, 0, 0, big and 6 or 4) }, Enum.EasingStyle.Quint)
+            Tween(fill, 0.16, { BackgroundColor3 = big and Theme.Accent or Theme.Text })
+        end
+        local bar = { hit = hit }
+        function bar.set(v, anim)
+            if dragging then
+                return
+            end
+            frac = v
+            Tween(fill, anim and 0.3 or 0, { Size = UDim2.fromScale(v, 1) }, Enum.EasingStyle.Linear)
+        end
+        function bar.dragging()
+            return dragging
+        end
+        local function fromX(x)
+            return math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+        end
+        hit.MouseEnter:Connect(function()
+            hov = true
+            look()
+        end)
+        hit.MouseLeave:Connect(function()
+            hov = false
+            look()
+        end)
+        hit.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                scroller.ScrollingEnabled = false
+                SinkOn()
+                Stop(fill)
+                frac = fromX(input.Position.X)
+                fill.Size = UDim2.fromScale(frac, 1)
+                look()
+                onChange(frac)
+                local c
+                c = input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                        scroller.ScrollingEnabled = true
+                        SinkOff()
+                        c:Disconnect()
+                        look()
+                        onCommit(frac)
+                    end
+                end)
+            end
+        end)
+        Conn(UserInputService.InputChanged, function(input)
+            if
+                dragging
+                and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch)
+                then
+                frac = fromX(input.Position.X)
+                fill.Size = UDim2.fromScale(frac, 1)
+                onChange(frac)
+            end
+        end)
+        return bar
     end
     local AttachElements
     AttachElements = function(Tab)
@@ -2610,10 +2898,13 @@ function Library:CreateWindow(cfg)
         function Tab:Toggle(cfg)
             cfg = cfg or {}
             local checkbox = cfg.Type == "Checkbox"
-            local f, title, desc, row, bg, wrap = ElementBase(self, cfg, (checkbox and 20 or 32) + (cfg.Key ~= nil and 82 or 0), "TextButton")
+            local f, title, desc, row, bg, wrap = ElementBase(self, cfg, (checkbox and 20 or 36) + (cfg.Key ~= nil and 82 or 0), "TextButton")
             local state = (cfg.Value == true) or (cfg.Default == true)
             local obj = {}
-            local render
+            local render, burst
+            local pressed, hov = false, false
+            local offCol = Color3.fromHex("#9298a5")
+            local Q, B = Enum.EasingStyle.Quint, Enum.EasingStyle.Back
             if checkbox then
                 local box = New("Frame", {
                     AnchorPoint = Vector2.new(1, 0.5),
@@ -2624,8 +2915,10 @@ function Library:CreateWindow(cfg)
                     Parent = row,
                 })
                 Corner(box, 4)
+                local bs = New("UIScale", { Scale = 1, Parent = box })
                 local bst = Stroke(box, 0.7, 1.4)
                 local ch = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = box })
+                local cks = New("UIScale", { Scale = state and 1 or 0, Parent = ch })
                 BuildIcon(ch, "check", 10)
                 for _, d in ipairs(ch:GetDescendants()) do
                     if d:IsA("ImageLabel") then
@@ -2634,42 +2927,79 @@ function Library:CreateWindow(cfg)
                         d.BackgroundColor3 = Theme.Bg
                     end
                 end
-                ch.Visible = false
                 render = function(anim)
-                    local t = anim and 0.15 or 0
-                    Tween(box, t, { BackgroundColor3 = state and Theme.Accent or Theme.Bg })
-                    Tween(bst, t, { Transparency = state and 1 or 0.7 })
-                    ch.Visible = state
+                    local t = anim and 0.22 or 0
+                    Tween(box, t, { BackgroundColor3 = state and Theme.Accent or Theme.Bg }, Q)
+                    Tween(bst, t, { Transparency = state and 1 or 0.7 }, Q)
+                    Tween(cks, anim and 0.34 or 0, { Scale = state and 1 or 0 }, state and B or Q)
                 end
+                burst = function()
+                    bs.Scale = 0.74
+                    Tween(bs, 0.4, { Scale = 1 }, B)
+                end
+                f.MouseButton1Down:Connect(function()
+                    Tween(bs, 0.08, { Scale = 0.86 }, Q)
+                end)
+                local function rel()
+                    Tween(bs, 0.22, { Scale = 1 }, B)
+                end
+                f.MouseButton1Up:Connect(rel)
+                f.MouseLeave:Connect(rel)
             else
+                local TW, TH, KR = 34, 18, 12
                 local track = New("Frame", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, 0, 0.5, 0),
-                    Size = UDim2.fromOffset(30, 16),
+                    Size = UDim2.fromOffset(TW, TH),
                     BackgroundColor3 = Theme.Off,
                     BorderSizePixel = 0,
                     Parent = row,
                 })
-                Corner(track, 8)
+                Corner(track, 9)
+                local tst = New("UIStroke", {
+                    Color = Theme.Accent,
+                    Thickness = 2,
+                    Transparency = 1,
+                    ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                    Parent = track,
+                })
                 local knob = New("Frame", {
                     AnchorPoint = Vector2.new(0, 0.5),
-                    Position = UDim2.new(0, 2, 0.5, 0),
-                    Size = UDim2.fromOffset(11, 11),
-                    BackgroundColor3 = Color3.fromHex("#9298a5"),
+                    Position = UDim2.new(0, 3, 0.5, 0),
+                    Size = UDim2.fromOffset(KR, KR),
+                    BackgroundColor3 = offCol,
                     BorderSizePixel = 0,
                     Parent = track,
                 })
-                Corner(knob, 6)
-                local pressed = false
+                Corner(knob, 7)
                 render = function(anim)
-                    local t = anim and 0.18 or 0
-                    local w = pressed and 14 or 11
-                    Tween(track, t, { BackgroundColor3 = state and Theme.Accent or Theme.Off })
-                    Tween(knob, t, {
-                        Size = UDim2.fromOffset(w, 11),
-                        Position = state and UDim2.new(0, 28 - w, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-                        BackgroundColor3 = state and Theme.Bg or Color3.fromHex("#9298a5"),
-                        }, Enum.EasingStyle.Back)
+                    local t = anim and 0.3 or 0
+                    local w = pressed and 18 or KR
+                    Tween(track, t, { BackgroundColor3 = state and Theme.Accent or Theme.Off }, Q)
+                    Tween(tst, t, { Transparency = state and 0.6 or 1 }, Q)
+                    Tween(knob, anim and (pressed and 0.12 or 0.4) or 0, {
+                        Size = UDim2.fromOffset(w, KR),
+                        Position = state and UDim2.new(0, TW - 3 - w, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+                        }, pressed and Q or B)
+                    Tween(knob, t, { BackgroundColor3 = state and Theme.Bg or offCol }, Q)
+                end
+                burst = function()
+                    local cx = state and (TW - 3 - KR / 2) or (3 + KR / 2)
+                    local rip = New("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Position = UDim2.new(0, cx, 0.5, 0),
+                        Size = UDim2.fromOffset(KR, KR),
+                        BackgroundColor3 = state and Theme.Accent or Theme.Text,
+                        BackgroundTransparency = 0.4,
+                        BorderSizePixel = 0,
+                        ZIndex = 0,
+                        Parent = track,
+                    })
+                    Corner(rip, 20)
+                    Tween(rip, 0.55, { Size = UDim2.fromOffset(38, 38), BackgroundTransparency = 1 }, Q)
+                    task.delay(0.58, function()
+                        rip:Destroy()
+                    end)
                 end
                 f.MouseButton1Down:Connect(function()
                     pressed = true
@@ -2689,7 +3019,7 @@ function Library:CreateWindow(cfg)
                 local listening = false
                 local kb = New("TextButton", {
                     AnchorPoint = Vector2.new(1, 0.5),
-                    Position = UDim2.new(1, checkbox and -26 or -40, 0.5, 0),
+                    Position = UDim2.new(1, checkbox and -26 or -44, 0.5, 0),
                     Size = UDim2.fromOffset(72, 26),
                     AutoButtonColor = false,
                     BackgroundColor3 = Theme.Bg,
@@ -2727,9 +3057,22 @@ function Library:CreateWindow(cfg)
             end
             render(false)
             HoverEl(f, bg, Theme.Element, Theme.ElementHover)
+            f.MouseEnter:Connect(function()
+                hov = true
+            end)
+            f.MouseLeave:Connect(function()
+                hov = false
+            end)
             function obj:Set(v, silent)
-                state = v and true or false
+                local nv = v and true or false
+                local changed = nv ~= state
+                state = nv
                 render(true)
+                if changed then
+                    burst()
+                    bg.BackgroundColor3 = Color3.fromHex("#1d1e23")
+                    Tween(bg, 0.5, { BackgroundColor3 = hov and Theme.ElementHover or Theme.Element }, Q)
+                end
                 if not silent then
                     Safe(cfg.Callback, state)
                 end
@@ -2743,6 +3086,7 @@ function Library:CreateWindow(cfg)
             if state then
                 Safe(cfg.Callback, state)
             end
+            table.insert(Window._toggles, obj)
             return Finish(obj, wrap, title, desc, cfg)
         end
         function Tab:Slider(cfg)
@@ -3047,7 +3391,11 @@ function Library:CreateWindow(cfg)
             if searchable == nil then
                 searchable = #values > 8
             end
+            local MAXH = 176
+            local SEL_BG = Color3.fromHex("#1d1e22")
+            local HOV_BG = Color3.fromHex("#111113")
             local f, title, desc, row, bg, wrap = ElementBase(self, cfg, 160, "TextButton")
+            local rowStroke = bg:FindFirstChildOfClass("UIStroke")
             local valLabel = New("TextLabel", {
                 AnchorPoint = Vector2.new(1, 0.5),
                 Position = UDim2.new(1, -22, 0.5, 0),
@@ -3101,9 +3449,22 @@ function Library:CreateWindow(cfg)
                 Parent = f,
             })
             New("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+            local empty = New("TextLabel", {
+                Size = UDim2.new(1, -4, 0, 30),
+                BackgroundTransparency = 1,
+                Text = "Sin resultados",
+                Font = Fonts.Body,
+                TextSize = 13,
+                TextColor3 = Theme.Muted,
+                Visible = false,
+                LayoutOrder = 100000,
+                Parent = list,
+            })
             local obj = {}
             local open = false
+            local openTok = 0
             local query = ""
+            local items = {}
             local function listValues()
                 local out = {}
                 for _, v in ipairs(values) do
@@ -3127,94 +3488,227 @@ function Library:CreateWindow(cfg)
             end
             local function visibleCount()
                 local c = 0
-                for _, v in ipairs(values) do
-                    if query == "" or string.find(string.lower(tostring(v)), query, 1, true) then
+                for _, it in ipairs(items) do
+                    if it.shown then
                         c = c + 1
                     end
                 end
                 return c
             end
             local function height()
-                return math.min(math.max(visibleCount(), 1) * 33, 165)
-            end
-            local rebuild
-            rebuild = function()
-                for _, c in ipairs(list:GetChildren()) do
-                    if c:IsA("TextButton") then
-                        c:Destroy()
-                    end
+                local c = visibleCount()
+                if c == 0 then
+                    return 33
                 end
-                local idx = 0
-                for _, v in ipairs(values) do
-                    if query == "" or string.find(string.lower(tostring(v)), query, 1, true) then
-                        idx = idx + 1
-                        local on = selected[v] == true
-                        local b = New("TextButton", {
-                            Text = tostring(v),
-                            AutoButtonColor = false,
-                            Size = UDim2.new(1, -4, 0, 30),
-                            BackgroundColor3 = on and Color3.fromHex("#1d1e22") or Theme.Bg,
-                            BorderSizePixel = 0,
-                            Font = on and Fonts.Bold or Fonts.Body,
-                            TextSize = 14,
-                            TextColor3 = on and Theme.Text or Theme.Sub,
-                            LayoutOrder = idx,
-                            Parent = list,
-                        })
-                        Corner(b, 7)
-                        b.MouseEnter:Connect(function()
-                            if not selected[v] then
-                                Tween(b, 0.1, { BackgroundColor3 = Color3.fromHex("#111113") })
-                            end
-                        end)
-                        b.MouseLeave:Connect(function()
-                            if not selected[v] then
-                                Tween(b, 0.1, { BackgroundColor3 = Theme.Bg })
-                            end
-                        end)
-                        b.MouseButton1Click:Connect(function()
-                            if multi then
-                                selected[v] = not selected[v] or nil
-                            elseif cfg.AllowNone and selected[v] then
-                                selected = {}
-                            else
-                                selected = { [v] = true }
-                            end
-                            updateLabel()
-                            rebuild()
-                            fire()
-                            if not multi then
+                return math.min(c * 33, MAXH)
+            end
+            local function filter()
+                for _, it in ipairs(items) do
+                    it.shown = query == "" or string.find(string.lower(tostring(it.v)), query, 1, true) ~= nil
+                    it.btn.Visible = it.shown
+                end
+                empty.Visible = visibleCount() == 0
+                if open then
+                    Tween(list, 0.22, { Size = UDim2.new(1, 0, 0, height()) }, Enum.EasingStyle.Quint)
+                end
+            end
+            local function style(it, animate)
+                local on = selected[it.v] == true
+                local t = animate and 0.18 or 0
+                it.lab.Font = on and Fonts.Bold or Fonts.Body
+                Tween(it.btn, t, { BackgroundColor3 = on and SEL_BG or Theme.Bg })
+                Tween(it.lab, t, { TextColor3 = on and Theme.Text or Theme.Sub })
+                Tween(it.lab, t, { Position = UDim2.new(0, 12, 0, 0) })
+            end
+            local function settle(it)
+                Stop(it.btn)
+                Stop(it.lab)
+                it.btn.BackgroundTransparency = 0
+                it.lab.TextTransparency = 0
+                it.lab.Position = UDim2.new(0, 12, 0, 0)
+            end
+            local function enterItem(it, n, tok)
+                Stop(it.btn)
+                Stop(it.lab)
+                it.btn.BackgroundTransparency = 1
+                it.lab.TextTransparency = 1
+                it.lab.Position = UDim2.new(0, 2, 0, 0)
+                task.delay(0.05 + (n - 1) * 0.03, function()
+                    if tok ~= openTok or not open then
+                        settle(it)
+                        style(it, false)
+                        return
+                    end
+                    Tween(it.btn, 0.3, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(it.lab, 0.3, { TextTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(it.lab, 0.36, { Position = UDim2.new(0, 12, 0, 0) }, Enum.EasingStyle.Quint)
+                    style(it, true)
+                end)
+            end
+            local function makeItem(v, idx)
+                local b = New("TextButton", {
+                    Text = "",
+                    AutoButtonColor = false,
+                    Size = UDim2.new(1, -4, 0, 30),
+                    BackgroundColor3 = Theme.Bg,
+                    BorderSizePixel = 0,
+                    LayoutOrder = idx,
+                    Parent = list,
+                })
+                Corner(b, 7)
+                local lab = New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(0, 12, 0, 0),
+                    Size = UDim2.new(1, -24, 1, 0),
+                    Text = tostring(v),
+                    Font = Fonts.Body,
+                    TextSize = 14,
+                    TextColor3 = Theme.Sub,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Parent = b,
+                })
+                local it = { v = v, btn = b, lab = lab, shown = true }
+                b.MouseEnter:Connect(function()
+                    if selected[v] then
+                        return
+                    end
+                    Tween(b, 0.1, { BackgroundColor3 = HOV_BG })
+                    Tween(lab, 0.14, { Position = UDim2.new(0, 15, 0, 0) })
+                    Tween(lab, 0.12, { TextColor3 = Theme.Text })
+                end)
+                b.MouseLeave:Connect(function()
+                    if selected[v] then
+                        return
+                    end
+                    Tween(b, 0.14, { BackgroundColor3 = Theme.Bg })
+                    Tween(lab, 0.16, { Position = UDim2.new(0, 12, 0, 0) })
+                    Tween(lab, 0.16, { TextColor3 = Theme.Sub })
+                end)
+                b.MouseButton1Click:Connect(function()
+                    if multi then
+                        selected[v] = not selected[v] or nil
+                    elseif cfg.AllowNone and selected[v] then
+                        selected = {}
+                    else
+                        selected = { [v] = true }
+                    end
+                    updateLabel()
+                    for _, o in ipairs(items) do
+                        style(o, true)
+                    end
+                    fire()
+                    if not multi then
+                        local tk = openTok
+                        task.delay(0.09, function()
+                            if tk == openTok then
                                 obj:Close()
                             end
                         end)
                     end
+                end)
+                return it
+            end
+            local function rebuild()
+                for _, it in ipairs(items) do
+                    it.btn:Destroy()
                 end
-                if open then
-                    Tween(list, 0.12, { Size = UDim2.new(1, 0, 0, height()) })
+                items = {}
+                for i, v in ipairs(values) do
+                    local it = makeItem(v, i)
+                    items[i] = it
+                    style(it, false)
                 end
+                filter()
+            end
+            function obj:IsOpen()
+                return open
             end
             function obj:Open()
-                open = true
-                list.Visible = true
-                search.Visible = searchable
-                Tween(list, 0.2, { Size = UDim2.new(1, 0, 0, height()) })
-                Tween(chev, 0.2, { Rotation = 180 })
-            end
-            function obj:Close()
-                open = false
-                Tween(list, 0.18, { Size = UDim2.new(1, 0, 0, 0) })
-                Tween(chev, 0.18, { Rotation = 0 })
-                task.delay(0.19, function()
-                    if not open then
-                        list.Visible = false
-                        search.Visible = false
+                if open then
+                    return
+                end
+                for _, d in ipairs(Window._dd) do
+                    if d ~= obj and d:IsOpen() then
+                        d:Close()
                     end
-                end)
+                end
+                open = true
+                openTok = openTok + 1
+                local tok = openTok
+                list.Visible = true
+                if searchable then
+                    search.Visible = true
+                    search.BackgroundTransparency = 1
+                    search.TextTransparency = 1
+                    Tween(search, 0.28, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(search, 0.28, { TextTransparency = 0 }, Enum.EasingStyle.Quint)
+                end
+                Tween(list, 0.34, { Size = UDim2.new(1, 0, 0, height()) }, Enum.EasingStyle.Quint)
+                Tween(chev, 0.3, { Rotation = 180 }, Enum.EasingStyle.Quint)
+                if rowStroke then
+                    Tween(rowStroke, 0.2, { Transparency = 0.6 })
+                end
+                local n = 0
+                for _, it in ipairs(items) do
+                    if it.shown then
+                        n = n + 1
+                        if n <= 9 then
+                            enterItem(it, n, tok)
+                        else
+                            settle(it)
+                        end
+                    end
+                end
+            end
+            function obj:Close(instant)
+                if not open then
+                    return
+                end
+                open = false
+                openTok = openTok + 1
+                local tok = openTok
+                local function done()
+                    if open or tok ~= openTok then
+                        return
+                    end
+                    list.Visible = false
+                    search.Visible = false
+                    search.Text = ""
+                    for _, it in ipairs(items) do
+                        settle(it)
+                    end
+                end
+                if rowStroke then
+                    Tween(rowStroke, instant and 0 or 0.2, { Transparency = 0.88 })
+                end
+                if instant then
+                    Stop(list)
+                    Stop(chev)
+                    chev.Rotation = 0
+                    list.Size = UDim2.new(1, 0, 0, 0)
+                    done()
+                    return
+                end
+                Tween(search, 0.12, { BackgroundTransparency = 1 })
+                Tween(search, 0.12, { TextTransparency = 1 })
+                Tween(list, 0.26, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint)
+                Tween(chev, 0.26, { Rotation = 0 }, Enum.EasingStyle.Quint)
+                task.delay(0.27, done)
+            end
+            function obj:Toggle()
+                if open then
+                    obj:Close()
+                else
+                    obj:Open()
+                end
             end
             function obj:Set(v, silent)
                 setDefault(v)
                 updateLabel()
-                rebuild()
+                for _, it in ipairs(items) do
+                    style(it, true)
+                end
                 if not silent then
                     fire()
                 end
@@ -3238,19 +3732,27 @@ function Library:CreateWindow(cfg)
             end
             search:GetPropertyChangedSignal("Text"):Connect(function()
                 query = string.lower(search.Text)
-                rebuild()
+                filter()
+                list.CanvasPosition = Vector2.new(0, 0)
             end)
             updateLabel()
             rebuild()
-            HoverEl(f, bg, Theme.Element, Theme.ElementHover)
-            AttachGlow(f, bg)
-            f.MouseButton1Click:Connect(function()
-                if open then
-                    obj:Close()
-                else
-                    obj:Open()
+            f.MouseEnter:Connect(function()
+                Tween(bg, 0.12, { BackgroundColor3 = Theme.ElementHover })
+                if rowStroke then
+                    Tween(rowStroke, 0.14, { Transparency = 0.55 })
                 end
             end)
+            f.MouseLeave:Connect(function()
+                Tween(bg, 0.16, { BackgroundColor3 = Theme.Element })
+                if rowStroke then
+                    Tween(rowStroke, 0.18, { Transparency = open and 0.6 or 0.88 })
+                end
+            end)
+            f.MouseButton1Click:Connect(function()
+                obj:Toggle()
+            end)
+            table.insert(Window._dd, obj)
             return Finish(obj, wrap, title, desc, cfg)
         end
         function Tab:ColorPicker(cfg)
@@ -3431,6 +3933,668 @@ function Library:CreateWindow(cfg)
             return Finish(obj, wrap, title, desc, cfg)
         end
         Tab.Colorpicker = Tab.ColorPicker
+        function Tab:MusicPlayer(cfg)
+            cfg = cfg or {}
+            local f, title, desc, row, bg, wrap = ElementBase(self, { Title = "" }, 0, "Frame")
+            row.Visible = false
+            local Q, B = Enum.EasingStyle.Quint, Enum.EasingStyle.Back
+            local body = New("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                LayoutOrder = 2,
+                Parent = f,
+            })
+            New("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder, Parent = body })
+            local head = New("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 76),
+                LayoutOrder = 1,
+                Parent = body,
+            })
+            local coverBox = New("Frame", {
+                Size = UDim2.fromOffset(76, 76),
+                BackgroundColor3 = Theme.Off,
+                BorderSizePixel = 0,
+                ClipsDescendants = true,
+                Parent = head,
+            })
+            Corner(coverBox, 12)
+            local cbs = New("UIScale", { Scale = 1, Parent = coverBox })
+            local coverStroke = Stroke(coverBox, 0.85)
+            local coverIcon = New("ImageLabel", {
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(30, 30),
+                Parent = coverBox,
+            })
+            if ApplyIcon(coverIcon, "music-2") then
+                coverIcon.ImageColor3 = Theme.Sub
+            else
+                coverIcon:Destroy()
+                coverIcon = nil
+            end
+            local cover = New("ImageLabel", {
+                BackgroundTransparency = 1,
+                Size = UDim2.fromScale(1, 1),
+                ScaleType = Enum.ScaleType.Crop,
+                ImageTransparency = 1,
+                Parent = coverBox,
+            })
+            local tx = New("Frame", {
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 92, 0, 0),
+                Size = UDim2.new(1, -92, 1, 0),
+                Parent = head,
+            })
+            local col = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = tx })
+            New("UIListLayout", {
+                Padding = UDim.new(0, 2),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                VerticalAlignment = Enum.VerticalAlignment.Center,
+                Parent = col,
+            })
+            local kicker = New("TextLabel", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, -20, 0, 14),
+                Text = "AHORA SUENA",
+                Font = Fonts.Label,
+                TextSize = 11,
+                TextColor3 = Theme.Sub,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                LayoutOrder = 1,
+                Parent = col,
+            })
+            local ttl = New("TextLabel", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 24),
+                Font = Fonts.Bold,
+                TextSize = 18,
+                TextColor3 = Theme.Text,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                LayoutOrder = 2,
+                Parent = col,
+            })
+            local art = New("TextLabel", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 18),
+                Font = Fonts.Body,
+                TextSize = 14,
+                TextColor3 = Theme.Sub,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                LayoutOrder = 3,
+                Parent = col,
+            })
+            local eq = Equalizer(tx, 14)
+            eq.frame.AnchorPoint = Vector2.new(1, 0)
+            eq.frame.Position = UDim2.new(1, 0, 0, 8)
+            local state = {
+                playing = cfg.Playing == true,
+                dur = tonumber(cfg.Duration) or 0,
+                pos = 0,
+                shuffle = cfg.Shuffle == true,
+                rep = cfg.Repeat,
+                vol = math.clamp(tonumber(cfg.Volume) or 0.5, 0, 1),
+                muted = false,
+            }
+            local function fmt(s)
+                s = math.max(0, math.floor(s or 0))
+                return string.format("%d:%02d", math.floor(s / 60), s % 60)
+            end
+            local prow = New("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 18),
+                LayoutOrder = 2,
+                Parent = body,
+            })
+            local function timeLabel(right)
+                return New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    AnchorPoint = Vector2.new(right and 1 or 0, 0),
+                    Position = UDim2.new(right and 1 or 0, 0, 0, 0),
+                    Size = UDim2.fromOffset(40, 18),
+                    Font = Fonts.Medium,
+                    TextSize = 11,
+                    TextColor3 = Theme.Sub,
+                    TextXAlignment = right and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
+                    Parent = prow,
+                })
+            end
+            local tL, tR = timeLabel(false), timeLabel(true)
+            local function renderProgress(anim)
+                local fr = state.dur > 0 and math.clamp(state.pos / state.dur, 0, 1) or 0
+                tL.Text = fmt(state.pos)
+                tR.Text = state.dur > 0 and fmt(state.dur) or "-:--"
+                return fr
+            end
+            local pbar
+            pbar = MakeBar(prow, UDim2.new(0, 46, 0, 0), UDim2.new(1, -92, 1, 0), self.Scroller, function(v)
+                state.pos = v * state.dur
+                renderProgress(false)
+            end, function(v)
+                state.pos = v * state.dur
+                Safe(cfg.OnSeek, state.pos)
+            end)
+            local crow = New("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 50),
+                LayoutOrder = 3,
+                Parent = body,
+            })
+            New("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal,
+                HorizontalAlignment = Enum.HorizontalAlignment.Center,
+                VerticalAlignment = Enum.VerticalAlignment.Center,
+                Padding = UDim.new(0, 10),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = crow,
+            })
+            local function IconBtn(order, icon, px, glyph)
+                local b = New("TextButton", {
+                    Text = "",
+                    AutoButtonColor = false,
+                    BackgroundTransparency = 1,
+                    Size = UDim2.fromOffset(px + 16, px + 16),
+                    LayoutOrder = order,
+                    Parent = crow,
+                })
+                local sc = New("UIScale", { Scale = 1, Parent = b })
+                local img = New("ImageLabel", {
+                    BackgroundTransparency = 1,
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(px, px),
+                    Parent = b,
+                })
+                local lab
+                if ApplyIcon(img, icon) then
+                    img.ImageColor3 = Theme.Sub
+                else
+                    img:Destroy()
+                    img = nil
+                    lab = New("TextLabel", {
+                        BackgroundTransparency = 1,
+                        Size = UDim2.fromScale(1, 1),
+                        Text = glyph,
+                        Font = Fonts.Bold,
+                        TextSize = px,
+                        TextColor3 = Theme.Sub,
+                        Parent = b,
+                    })
+                end
+                local dot = New("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 1),
+                    Position = UDim2.new(0.5, 0, 1, -1),
+                    Size = UDim2.fromOffset(4, 4),
+                    BackgroundColor3 = Theme.Accent,
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Parent = b,
+                })
+                Corner(dot, 2)
+                local btn = { btn = b, img = img, lab = lab, dot = dot, active = false }
+                function btn.color(c)
+                    if img then
+                        Tween(img, 0.16, { ImageColor3 = c })
+                    else
+                        Tween(lab, 0.16, { TextColor3 = c })
+                    end
+                end
+                function btn.setActive(a)
+                    btn.active = a
+                    btn.color(a and Theme.Accent or Theme.Sub)
+                    Tween(dot, 0.2, { BackgroundTransparency = a and 0 or 1 }, Q)
+                end
+                b.MouseEnter:Connect(function()
+                    if not btn.active then
+                        btn.color(Theme.Text)
+                    end
+                end)
+                b.MouseLeave:Connect(function()
+                    if not btn.active then
+                        btn.color(Theme.Sub)
+                    end
+                    Tween(sc, 0.2, { Scale = 1 }, B)
+                end)
+                b.MouseButton1Down:Connect(function()
+                    Tween(sc, 0.07, { Scale = 0.82 }, Q)
+                end)
+                b.MouseButton1Up:Connect(function()
+                    Tween(sc, 0.28, { Scale = 1 }, B)
+                end)
+                return btn
+            end
+            local bShuffle = IconBtn(1, "shuffle", 18, "S")
+            local bPrev = IconBtn(2, "skip-back", 22, "<")
+            local playBtn = New("TextButton", {
+                Text = "",
+                AutoButtonColor = false,
+                BackgroundColor3 = Theme.Text,
+                BorderSizePixel = 0,
+                Size = UDim2.fromOffset(46, 46),
+                LayoutOrder = 3,
+                Parent = crow,
+            })
+            Corner(playBtn, 23)
+            local pbs = New("UIScale", { Scale = 1, Parent = playBtn })
+            local function playIcon(icon, glyph)
+                local holder = New("Frame", {
+                    BackgroundTransparency = 1,
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(22, 22),
+                    Parent = playBtn,
+                })
+                local hs = New("UIScale", { Scale = 0, Parent = holder })
+                local img = New("ImageLabel", {
+                    BackgroundTransparency = 1,
+                    Size = UDim2.fromScale(1, 1),
+                    Parent = holder,
+                })
+                if ApplyIcon(img, icon) then
+                    img.ImageColor3 = Theme.Bg
+                else
+                    img:Destroy()
+                    New("TextLabel", {
+                        BackgroundTransparency = 1,
+                        Size = UDim2.fromScale(1, 1),
+                        Text = glyph,
+                        Font = Fonts.Bold,
+                        TextSize = 20,
+                        TextColor3 = Theme.Bg,
+                        Parent = holder,
+                    })
+                end
+                return hs
+            end
+            local sPlay = playIcon("play", ">")
+            local sPause = playIcon("pause", "II")
+            local bNext = IconBtn(4, "skip-forward", 22, ">")
+            local bRepeat = IconBtn(5, "repeat", 18, "R")
+            local badge = New("TextLabel", {
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -4, 0, 4),
+                Size = UDim2.fromOffset(10, 10),
+                Text = "1",
+                Font = Fonts.Bold,
+                TextSize = 10,
+                TextColor3 = Theme.Accent,
+                TextTransparency = 1,
+                Parent = bRepeat.btn,
+            })
+            local function renderPlay(anim)
+                local t = anim and 0.3 or 0
+                Tween(sPlay, t, { Scale = state.playing and 0 or 1 }, state.playing and Q or B)
+                Tween(sPause, t, { Scale = state.playing and 1 or 0 }, state.playing and B or Q)
+                eq.set(state.playing)
+                Tween(coverStroke, 0.3, { Transparency = state.playing and 0.4 or 0.85 })
+                kicker.Text = state.playing and "AHORA SUENA" or "EN PAUSA"
+            end
+            local function renderModes()
+                bShuffle.setActive(state.shuffle)
+                bRepeat.setActive(state.rep ~= nil and state.rep ~= false)
+                Tween(badge, 0.18, { TextTransparency = state.rep == "one" and 0 or 1 })
+            end
+            local vrow = New("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 20),
+                LayoutOrder = 4,
+                Visible = cfg.ShowVolume ~= false,
+                Parent = body,
+            })
+            local vbtn = New("TextButton", {
+                Text = "",
+                AutoButtonColor = false,
+                BackgroundTransparency = 1,
+                Size = UDim2.fromOffset(20, 20),
+                Parent = vrow,
+            })
+            local vimg = New("ImageLabel", {
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(16, 16),
+                Parent = vbtn,
+            })
+            if ApplyIcon(vimg, "volume-2") then
+                vimg.ImageColor3 = Theme.Sub
+            else
+                vimg:Destroy()
+                vimg = nil
+            end
+            local vpct = New("TextLabel", {
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, 0, 0, 0),
+                Size = UDim2.fromOffset(40, 20),
+                Font = Fonts.Medium,
+                TextSize = 11,
+                TextColor3 = Theme.Sub,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                Parent = vrow,
+            })
+            local vbar
+            local function renderVol(anim)
+                local v = state.muted and 0 or state.vol
+                vbar.set(v, anim)
+                vpct.Text = tostring(math.floor(v * 100 + 0.5)) .. "%"
+                if vimg then
+                    ApplyIcon(vimg, v <= 0 and "volume-x" or (v < 0.5 and "volume-1" or "volume-2"))
+                    vimg.ImageColor3 = Theme.Sub
+                end
+            end
+            vbar = MakeBar(vrow, UDim2.new(0, 30, 0, 0), UDim2.new(1, -76, 1, 0), self.Scroller, function(v)
+                state.vol = v
+                state.muted = false
+                vpct.Text = tostring(math.floor(v * 100 + 0.5)) .. "%"
+                Safe(cfg.OnVolume, v)
+            end, function() end)
+            vbtn.MouseButton1Click:Connect(function()
+                state.muted = not state.muted
+                renderVol(true)
+                Safe(cfg.OnVolume, state.muted and 0 or state.vol)
+            end)
+            local obj = {}
+            function obj:SetPlaying(b)
+                b = b and true or false
+                if b == state.playing then
+                    return
+                end
+                state.playing = b
+                renderPlay(true)
+            end
+            function obj:SetTrack(t)
+                t = t or {}
+                ttl.Text = t.Title or "Sin canción seleccionada"
+                art.Text = t.Artist or ""
+                state.dur = tonumber(t.Duration) or 0
+                state.pos = 0
+                pbar.set(0, false)
+                renderProgress(false)
+                ttl.TextTransparency = 1
+                art.TextTransparency = 1
+                Tween(ttl, 0.45, { TextTransparency = 0 }, Q)
+                Tween(art, 0.55, { TextTransparency = 0 }, Q)
+                cbs.Scale = 0.93
+                Tween(cbs, 0.5, { Scale = 1 }, B)
+                if t.Cover then
+                    Stop(cover)
+                    cover.ImageTransparency = 1
+                    SetImage(cover, t.Cover)
+                    Tween(cover, 0.5, { ImageTransparency = 0 }, Q)
+                    if coverIcon then
+                        coverIcon.Visible = false
+                    end
+                else
+                    cover.ImageTransparency = 1
+                    if coverIcon then
+                        coverIcon.Visible = true
+                    end
+                end
+            end
+            function obj:SetProgress(p, d)
+                if d and d > 0 then
+                    state.dur = d
+                end
+                state.pos = p or 0
+                if pbar.dragging() then
+                    return
+                end
+                local fr = renderProgress(true)
+                pbar.set(fr, true)
+            end
+            function obj:SetVolume(v)
+                state.vol = math.clamp(v or 0, 0, 1)
+                renderVol(true)
+            end
+            function obj:GetVolume()
+                return state.vol
+            end
+            function obj:SetShuffle(b)
+                state.shuffle = b and true or false
+                renderModes()
+            end
+            function obj:SetRepeat(m)
+                state.rep = m or nil
+                renderModes()
+            end
+            function obj:IsPlaying()
+                return state.playing
+            end
+            bPrev.btn.MouseButton1Click:Connect(function()
+                Safe(cfg.OnPrev)
+            end)
+            bNext.btn.MouseButton1Click:Connect(function()
+                Safe(cfg.OnNext)
+            end)
+            bShuffle.btn.MouseButton1Click:Connect(function()
+                state.shuffle = not state.shuffle
+                renderModes()
+                Safe(cfg.OnShuffle, state.shuffle)
+            end)
+            bRepeat.btn.MouseButton1Click:Connect(function()
+                if not state.rep then
+                    state.rep = "all"
+                elseif state.rep == "all" then
+                    state.rep = "one"
+                else
+                    state.rep = nil
+                end
+                renderModes()
+                Safe(cfg.OnRepeat, state.rep)
+            end)
+            playBtn.MouseEnter:Connect(function()
+                Tween(pbs, 0.2, { Scale = 1.07 }, B)
+            end)
+            playBtn.MouseLeave:Connect(function()
+                Tween(pbs, 0.2, { Scale = 1 }, B)
+            end)
+            playBtn.MouseButton1Down:Connect(function()
+                Tween(pbs, 0.07, { Scale = 0.92 }, Q)
+            end)
+            playBtn.MouseButton1Up:Connect(function()
+                Tween(pbs, 0.3, { Scale = 1.07 }, B)
+            end)
+            playBtn.MouseButton1Click:Connect(function()
+                state.playing = not state.playing
+                renderPlay(true)
+                if state.playing then
+                    Safe(cfg.OnPlay)
+                else
+                    Safe(cfg.OnPause)
+                end
+            end)
+            obj:SetTrack({ Title = cfg.Title, Artist = cfg.Artist, Cover = cfg.Cover, Duration = cfg.Duration })
+            renderPlay(false)
+            renderModes()
+            renderVol(false)
+            return Finish(obj, wrap, title, desc, cfg)
+        end
+        function Tab:TrackList(cfg)
+            cfg = cfg or {}
+            local f, title, desc, row, bg, wrap = ElementBase(self, { Title = cfg.Title or "Lista", Desc = cfg.Desc, Icon = cfg.Icon }, 0, "Frame")
+            local Q = Enum.EasingStyle.Quint
+            local MAXH = cfg.MaxHeight or 232
+            local list = New("ScrollingFrame", {
+                Size = UDim2.new(1, 0, 0, 0),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ScrollBarThickness = 2,
+                ScrollBarImageColor3 = Theme.Text,
+                CanvasSize = UDim2.new(),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                ClipsDescendants = true,
+                LayoutOrder = 2,
+                Parent = f,
+            })
+            New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+            local obj = {}
+            local rows = {}
+            local tracks = {}
+            local current, playing = nil, false
+            local function fmt(s)
+                s = math.max(0, math.floor(tonumber(s) or 0))
+                return string.format("%d:%02d", math.floor(s / 60), s % 60)
+            end
+            local function styleRow(r, anim)
+                local on = r.i == current
+                local t = anim and 0.2 or 0
+                Tween(r.btn, t, { BackgroundTransparency = on and 0.55 or 1 }, Q)
+                Tween(r.ttl, t, { TextColor3 = on and Theme.Accent or Theme.Text })
+                r.num.Visible = not on
+                r.eq.frame.Visible = on
+                r.eq.set(on and playing)
+            end
+            local function build()
+                for _, r in ipairs(rows) do
+                    r.btn:Destroy()
+                end
+                rows = {}
+                for i, t in ipairs(tracks) do
+                    if type(t) ~= "table" then
+                        t = { Title = tostring(t) }
+                        tracks[i] = t
+                    end
+                    local b = New("TextButton", {
+                        Text = "",
+                        AutoButtonColor = false,
+                        Size = UDim2.new(1, -4, 0, 48),
+                        BackgroundColor3 = Theme.ElementHover,
+                        BackgroundTransparency = 1,
+                        BorderSizePixel = 0,
+                        LayoutOrder = i,
+                        Parent = list,
+                    })
+                    Corner(b, 9)
+                    local num = New("TextLabel", {
+                        BackgroundTransparency = 1,
+                        Position = UDim2.new(0, 6, 0, 0),
+                        Size = UDim2.fromOffset(26, 48),
+                        Text = tostring(i),
+                        Font = Fonts.Medium,
+                        TextSize = 13,
+                        TextColor3 = Theme.Sub,
+                        Parent = b,
+                    })
+                    local eq = Equalizer(b, 14)
+                    eq.frame.AnchorPoint = Vector2.new(0.5, 0.5)
+                    eq.frame.Position = UDim2.new(0, 19, 0.5, 0)
+                    eq.frame.Visible = false
+                    local tx = 42
+                    if t.Cover then
+                        local th = New("ImageLabel", {
+                            BackgroundColor3 = Theme.Off,
+                            BorderSizePixel = 0,
+                            AnchorPoint = Vector2.new(0, 0.5),
+                            Position = UDim2.new(0, 38, 0.5, 0),
+                            Size = UDim2.fromOffset(34, 34),
+                            ScaleType = Enum.ScaleType.Crop,
+                            Parent = b,
+                        })
+                        Corner(th, 7)
+                        SetImage(th, t.Cover)
+                        tx = 80
+                    end
+                    local hasArtist = t.Artist ~= nil and t.Artist ~= ""
+                    local ttl = New("TextLabel", {
+                        BackgroundTransparency = 1,
+                        Position = UDim2.new(0, tx, 0, hasArtist and 6 or 0),
+                        Size = UDim2.new(1, -(tx + 56), 0, hasArtist and 20 or 48),
+                        Text = t.Title or "",
+                        Font = Fonts.Medium,
+                        TextSize = 14,
+                        TextColor3 = Theme.Text,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        Parent = b,
+                    })
+                    if hasArtist then
+                        New("TextLabel", {
+                            BackgroundTransparency = 1,
+                            Position = UDim2.new(0, tx, 0, 26),
+                            Size = UDim2.new(1, -(tx + 56), 0, 16),
+                            Text = t.Artist,
+                            Font = Fonts.Body,
+                            TextSize = 12,
+                            TextColor3 = Theme.Sub,
+                            TextXAlignment = Enum.TextXAlignment.Left,
+                            TextTruncate = Enum.TextTruncate.AtEnd,
+                            Parent = b,
+                        })
+                    end
+                    if t.Duration then
+                        New("TextLabel", {
+                            BackgroundTransparency = 1,
+                            AnchorPoint = Vector2.new(1, 0.5),
+                            Position = UDim2.new(1, -10, 0.5, 0),
+                            Size = UDim2.fromOffset(44, 16),
+                            Text = fmt(t.Duration),
+                            Font = Fonts.Medium,
+                            TextSize = 12,
+                            TextColor3 = Theme.Sub,
+                            TextXAlignment = Enum.TextXAlignment.Right,
+                            Parent = b,
+                        })
+                    end
+                    local r = { i = i, btn = b, num = num, eq = eq, ttl = ttl }
+                    rows[i] = r
+                    b.MouseEnter:Connect(function()
+                        if r.i ~= current then
+                            Tween(b, 0.12, { BackgroundTransparency = 0.7 })
+                        end
+                    end)
+                    b.MouseLeave:Connect(function()
+                        if r.i ~= current then
+                            Tween(b, 0.18, { BackgroundTransparency = 1 })
+                        end
+                    end)
+                    b.MouseButton1Click:Connect(function()
+                        obj:SetCurrent(i, true)
+                        Safe(cfg.Callback, i, tracks[i])
+                    end)
+                    styleRow(r, false)
+                end
+                local h = #tracks == 0 and 0 or math.min(#tracks * 50, MAXH)
+                list.Size = UDim2.new(1, 0, 0, h)
+                list.Visible = #tracks > 0
+            end
+            function obj:SetCurrent(i, isPlaying)
+                current = i
+                playing = isPlaying and true or false
+                for _, r in ipairs(rows) do
+                    styleRow(r, true)
+                end
+                local r = rows[i]
+                if r and list.AbsoluteSize.Y > 0 then
+                    local y = r.btn.AbsolutePosition.Y - list.AbsolutePosition.Y + list.CanvasPosition.Y
+                    if y < list.CanvasPosition.Y or y + 48 > list.CanvasPosition.Y + list.AbsoluteSize.Y then
+                        Tween(list, 0.3, { CanvasPosition = Vector2.new(0, math.max(0, y - 48)) }, Q)
+                    end
+                end
+            end
+            function obj:SetPlaying(isPlaying)
+                playing = isPlaying and true or false
+                local r = rows[current or 0]
+                if r then
+                    r.eq.set(playing)
+                end
+            end
+            function obj:GetCurrent()
+                return current
+            end
+            function obj:Refresh(newTracks)
+                tracks = newTracks or {}
+                build()
+            end
+            tracks = cfg.Tracks or {}
+            current = cfg.Current
+            build()
+            return Finish(obj, wrap, title, desc, cfg)
+        end
         function Tab:ToggleKeybind(cfg)
             cfg = cfg or {}
             cfg.Key = cfg.Key or "G"
@@ -3861,6 +5025,18 @@ function Library:CreateWindow(cfg)
         end
         Tab.Page = Page
         Tab.Scroller = Page
+        local ENTER_MAX = 12
+        function Tab:_Replay(base)
+            for i, e in ipairs(self._slots) do
+                if e.slot and e.slot.Parent then
+                    if i <= ENTER_MAX then
+                        Reveal(e, (base or 0) + math.min((i - 1) * 0.045, 0.45), 0.5, 14)
+                    elseif e._rv then
+                        e._rv()
+                    end
+                end
+            end
+        end
         function Tab:_Select()
             if self.Selected then
                 return
@@ -3871,39 +5047,21 @@ function Library:CreateWindow(cfg)
             if chip then
                 Tween(iconImg, 0.15, { ImageColor3 = Theme.Text })
             end
-            self._tok = self._tok + 1
-            local tok = self._tok
-            local list = self._slots
-            local ENTER_MAX = 10
-            for i, e in ipairs(list) do
-                if e.inner then
-                    Stop(e.inner)
-                    e.inner.Position = i <= ENTER_MAX and UDim2.fromOffset(28, 0) or UDim2.fromOffset(0, 0)
-                end
-            end
             Page.Visible = true
-            for i, e in ipairs(list) do
-                if i <= ENTER_MAX and e.inner then
-                    task.delay((i - 1) * 0.03, function()
-                        if self._tok ~= tok or not e.slot.Parent then
-                            return
-                        end
-                        Tween(e.inner, 0.32, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
-                    end)
-                end
-            end
+            self:_Replay(Window._booting and 0.14 or 0.03)
         end
         function Tab:_Deselect()
             if not self.Selected then
                 return
             end
             self.Selected = false
-            self._tok = self._tok + 1
             for _, e in ipairs(self._slots) do
-                if e.inner then
-                    Stop(e.inner)
-                    e.inner.Position = UDim2.fromOffset(0, 0)
+                if e._rv then
+                    e._rv()
                 end
+            end
+            for _, d in ipairs(Window._dd) do
+                d:Close(true)
             end
             Tween(TabBg, 0.15, { BackgroundTransparency = 1 })
             Tween(label, 0.15, { TextColor3 = Theme.Sub })
@@ -4187,8 +5345,12 @@ function Library:CreateWindow(cfg)
         end
         return Section
     end
+    Window._booting = true
     task.defer(function()
         FadeIn(0.35)
+    end)
+    task.delay(0.5, function()
+        Window._booting = false
     end)
     return Window
 end
