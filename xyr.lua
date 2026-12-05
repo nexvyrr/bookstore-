@@ -5,7 +5,7 @@ local TextService = game:GetService("TextService")
 local ContextActionService = game:GetService("ContextActionService")
 local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
-local Library = { Debug = false, UIRevision = 2 }
+local Library = { Debug = false }
 local Theme = {
     Bg = Color3.fromHex("#000000"),
     Panel = Color3.fromHex("#0a0a0b"),
@@ -72,10 +72,6 @@ Library.Theme = Theme
 Library.Fonts = Fonts
 local AnimTweens = {}
 local AnimOn = false
-local MotionEnabled, Booting, InstantDepth = true, false, 0
-local function CanAnimate()
-    return MotionEnabled and not Booting and InstantDepth == 0
-end
 local ActiveTweens = setmetatable({}, { __mode = "k" })
 local function New(class, props, children)
     local o = Instance.new(class)
@@ -165,7 +161,7 @@ local function Tween(o, t, props, style, dir)
         prev:Cancel()
         bucket[key] = nil
     end
-    if not t or t <= 0 or not CanAnimate() then
+    if not t or t <= 0 then
         for k, v in pairs(props) do
             o[k] = v
         end
@@ -179,6 +175,92 @@ local function Tween(o, t, props, style, dir)
     bucket[key] = tw
     tw:Play()
     return tw
+end
+local function Snapshot(root)
+    local snap = {}
+    local function add(inst, prop)
+        local ok, v = pcall(function()
+            return inst[prop]
+        end)
+        if ok and type(v) == "number" and v < 1 then
+            snap[#snap + 1] = { inst, prop, v }
+        end
+    end
+    local function scan(d)
+        if d:IsA("GuiObject") then
+            add(d, "BackgroundTransparency")
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                add(d, "TextTransparency")
+            elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                add(d, "ImageTransparency")
+            elseif d:IsA("ScrollingFrame") then
+                add(d, "ScrollBarImageTransparency")
+            end
+        elseif d:IsA("UIStroke") or d:IsA("Decal") or d:IsA("Texture") then
+            add(d, "Transparency")
+        end
+    end
+    scan(root)
+    for _, d in ipairs(root:GetDescendants()) do
+        scan(d)
+    end
+    return snap
+end
+local function Reveal(e, delay, dur, rise, out)
+    if e._rv then
+        e._rv()
+    end
+    local snap = Snapshot(e.slot)
+    local alive = true
+    local nv = Instance.new("NumberValue")
+    local tw, conn
+    local function apply(a)
+        local k = 1 - a
+        for _, s in ipairs(snap) do
+            s[1][s[2]] = s[3] + (1 - s[3]) * k
+        end
+        if e.inner then
+            e.inner.Position = UDim2.fromOffset(0, rise * k)
+        end
+    end
+    local function finish()
+        if not alive then
+            return
+        end
+        alive = false
+        e._rv = nil
+        if conn then
+            conn:Disconnect()
+        end
+        if tw then
+            tw:Cancel()
+        end
+        nv:Destroy()
+        if not out then
+            for _, s in ipairs(snap) do
+                s[1][s[2]] = s[3]
+            end
+            if e.inner then
+                e.inner.Position = UDim2.fromOffset(0, 0)
+            end
+        end
+    end
+    e._rv = finish
+    nv.Value = out and 1 or 0
+    apply(nv.Value)
+    task.delay(delay, function()
+        if not alive then
+            return
+        end
+        conn = nv.Changed:Connect(apply)
+        tw = TweenService:Create(
+            nv,
+            TweenInfo.new(dur, out and Enum.EasingStyle.Quad or Enum.EasingStyle.Quint, out and Enum.EasingDirection.In or Enum.EasingDirection.Out),
+            { Value = out and 0 or 1 }
+        )
+        tw.Completed:Connect(finish)
+        tw:Play()
+    end)
 end
 local function FitText(label, minSize, scaleFn)
     minSize = minSize or 9
@@ -244,40 +326,46 @@ local function Stroke(o, tr, th)
     })
 end
 local function Equalizer(parent, h)
-    local holder = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(13, h), Parent = parent })
+    local holder = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(13, h),
+        Parent = parent,
+    })
     local bars, tws = {}, {}
-    local speeds, peaks = {0.42, 0.56, 0.48}, {1, 0.65, 0.85}
-    local running = false
+    local speeds = { 0.42, 0.56, 0.48 }
+    local peaks = { 1, 0.65, 0.85 }
+    for i = 1, 3 do
+        bars[i] = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, (i - 1) * 5, 1, 0),
+            Size = UDim2.fromOffset(3, 3),
+            BackgroundColor3 = Theme.Accent,
+            BorderSizePixel = 0,
+            Parent = holder,
+        })
+        Corner(bars[i], 1)
+    end
     local eq = { frame = holder }
     function eq.set(on)
-        on = on == true and MotionEnabled
-        if running == on then return end
-        running = on
-        if on and #bars == 0 then
-            for i = 1, 3 do
-                bars[i] = New("Frame", {
-                    AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, (i - 1)*5, 1, 0),
-                    Size = UDim2.fromOffset(3, 3), BackgroundColor3 = Theme.Accent,
-                    BorderSizePixel = 0, Parent = holder,
-                })
-                Corner(bars[i], 1)
+        for i, b in ipairs(bars) do
+            if tws[i] then
+                tws[i]:Cancel()
+                tws[i] = nil
             end
-        end
-        for i, bar in ipairs(bars) do
-            if tws[i] then tws[i]:Cancel(); tws[i] = nil end
-            bar.Size = UDim2.fromOffset(3, 3)
             if on then
-                local tw = TweenService:Create(bar,
-                    TweenInfo.new(speeds[i], Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, (i-1)*0.11),
-                    {Size = UDim2.fromOffset(3, math.floor(h*peaks[i]))})
-                tws[i] = tw; tw:Play()
+                b.Size = UDim2.fromOffset(3, 3)
+                local tw = TweenService:Create(
+                    b,
+                    TweenInfo.new(speeds[i], Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, (i - 1) * 0.11),
+                    { Size = UDim2.fromOffset(3, math.floor(h * peaks[i])) }
+                )
+                tws[i] = tw
+                tw:Play()
+            else
+                Tween(b, 0.18, { Size = UDim2.fromOffset(3, 3) }, Enum.EasingStyle.Quint)
             end
         end
     end
-    holder.Destroying:Connect(function()
-        for _, tw in pairs(tws) do tw:Cancel() end
-        table.clear(tws)
-    end)
     return eq
 end
 local function Safe(cb, ...)
@@ -543,74 +631,56 @@ function Library:SetImage(img, src)
     return SetImage(img, src)
 end
 
-local AssetCache, AssetPending = ImageCache, ImagePending
-local AssetQueue, AssetRunning = {}, 0
-local function Thumbnail(id, size)
-    return "rbxthumb://type=Asset&id=" .. id .. "&w=" .. size .. "&h=" .. size
-end
-local function PumpAssets()
-    while AssetRunning < 2 and #AssetQueue > 0 do
-        local job = table.remove(AssetQueue, 1)
-        AssetRunning = AssetRunning + 1
-        task.spawn(function()
-            local ok, url, resolved = pcall(job.Work)
-            AssetRunning = AssetRunning - 1
-            job.Done(ok and url or nil, ok and resolved or false)
-            PumpAssets()
-        end)
-    end
-end
 local function LoadImageId(src, onReady)
     local id = tostring(src or ""):match("^%s*(%d+)%s*$")
     if not id then
-        local asset, pending = ResolveImage(src, onReady)
-        if asset then onReady(asset) elseif not pending then onReady(src) end
+        onReady(src)
         return
     end
-    if AssetCache[id] then onReady(AssetCache[id]); return end
-    if AssetPending[id] then
-        table.insert(AssetPending[id], onReady)
-        return
-    end
-    AssetPending[id] = { onReady }
-    table.insert(AssetQueue, {
-        Work = function()
-            local direct = "rbxassetid://" .. id
-            local provider = game:GetService("ContentProvider")
+    task.spawn(function()
+        local candidates = {
+            "rbxthumb://type=Asset&id=" .. id .. "&w=420&h=420",
+            "rbxassetid://" .. id,
+            "https://www.roblox.com/asset/?id=" .. id,
+        }
+        local provider = game:GetService("ContentProvider")
+        for _, url in ipairs(candidates) do
             local probe = Instance.new("ImageLabel")
-            probe.Image = direct
-            local success = false
+            probe.Image = url
             pcall(function()
-                provider:PreloadAsync({probe}, function(_, status)
-                    if status == Enum.AssetFetchStatus.Success then success = true end
-                end)
+                provider:PreloadAsync({ probe })
             end)
-            success = success or probe.IsLoaded
+            local loaded = false
+            pcall(function()
+                loaded = probe.IsLoaded
+            end)
             probe:Destroy()
-            if success then return direct, true end
-            local ok, objects = pcall(function() return game:GetObjects(direct) end)
-            local texture
-            if ok and type(objects) == "table" then
-                for _, object in ipairs(objects) do
-                    if not texture then
-                        if object:IsA("Decal") or object:IsA("Texture") then texture = object.Texture
-                        elseif object:IsA("ImageLabel") or object:IsA("ImageButton") then texture = object.Image end
-                        if texture == "" then texture = nil end
-                    end
-                    pcall(function() object:Destroy() end)
-                end
+            if loaded then
+                onReady(url)
+                return
             end
-            return texture or Thumbnail(id, 420), texture ~= nil
-        end,
-        Done = function(url, resolved)
-            local callbacks = AssetPending[id] or {}
-            AssetPending[id] = nil
-            url = url or Thumbnail(id, 420)
-            if resolved then AssetCache[id] = url end
-            for _, callback in ipairs(callbacks) do pcall(callback, url) end
-        end,
-    })
-    PumpAssets()
+        end
+        local okObj, objs = pcall(function()
+            return game:GetObjects("rbxassetid://" .. id)
+        end)
+        if okObj and type(objs) == "table" and objs[1] then
+            local o = objs[1]
+            local tex
+            if o:IsA("Decal") or o:IsA("Texture") then
+                tex = o.Texture
+            elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
+                tex = o.Image
+            end
+            pcall(function()
+                o:Destroy()
+            end)
+            if tex and tex ~= "" then
+                onReady(tex)
+                return
+            end
+        end
+        onReady(candidates[1])
+    end)
 end
 Library.LoadImageId = LoadImageId
 local function ApplyIcon(img, name)
@@ -745,9 +815,7 @@ end
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
     table.clear(AnimTweens)
-    MotionEnabled = cfg.Transitions ~= false and (cfg.Animations ~= false or cfg.Transitions == true)
-    AnimOn = cfg.Animations == true and MotionEnabled
-    Booting = true
+    AnimOn = cfg.Animations == true
     do
         local t = cfg.Theme
         if type(t) == "string" then
@@ -801,10 +869,6 @@ function Library:CreateWindow(cfg)
         _cb = { Open = {}, Close = {}, Destroy = {} },
         _toggles = {},
         _dd = {},
-        _booting = true,
-        _deferOpen = cfg.DeferOpen == true,
-        _lazyTabs = cfg.LazyTabs == true,
-        _visibility = {},
     }
     function Window:SetNotifications(enabled)
         Window.NotificationsEnabled = enabled ~= false
@@ -901,7 +965,6 @@ function Library:CreateWindow(cfg)
     end
     local Root = New("Frame", {
         Name = "Root",
-        Visible = not Window._deferOpen,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
         Size = DefaultSize,
@@ -1025,41 +1088,20 @@ function Library:CreateWindow(cfg)
         Visible = false,
         Parent = Main,
     })
-    local backgroundSource, backgroundToken = nil, 0
-    function Window:SetBackgroundTransparency(tr)
-        BgImage.ImageTransparency = tr
-    end
     function Window:SetBackground(src, tr)
-        if Window.Destroyed then return end
-        if tr ~= nil then self:SetBackgroundTransparency(tr) end
-        local id = tostring(src or ""):match("^%s*(%d+)%s*$")
-        local key = id or src
-        if backgroundSource == key then return end
-        backgroundSource = key
-        backgroundToken = backgroundToken + 1
-        local token = backgroundToken
-        if not src or src == "" then
+        if tr ~= nil then
+            BgImage.ImageTransparency = tr
+        end
+        if src == nil or src == false or src == "" then
             BgImage.Visible = false
             BgImage.Image = ""
             return
         end
-        local function apply(asset)
-            if Window.Destroyed or token ~= backgroundToken or not BgImage.Parent then return end
-            if type(asset) ~= "string" or asset == "" then return end
-            if BgImage.Image ~= asset then BgImage.Image = asset end
-            BgImage.Visible = true
-        end
-        if id then
-            if AssetCache[id] then
-                apply(AssetCache[id])
-            else
-                apply(Thumbnail(id, 420))
-                LoadImageId(id, apply)
-            end
-        else
-            local asset, pending = ResolveImage(src, apply)
-            if asset then apply(asset) elseif not pending then backgroundSource = nil end
-        end
+        BgImage.Image = ""
+        BgImage.Visible = SetImage(BgImage, src)
+    end
+    function Window:SetBackgroundTransparency(tr)
+        BgImage.ImageTransparency = tr
     end
     Window:SetBackground(BackgroundSrc)
     local Bar = New("TextButton", {
@@ -1597,7 +1639,6 @@ function Library:CreateWindow(cfg)
         busy = true
         Window.Hidden = true
         Fire("Close")
-        for _, t in ipairs(Window.Tabs) do if t._Visibility then t:_Visibility() end end
         FadeOut(0.2)
         task.delay(0.1, function()
             if Window.Destroyed or not Window.Hidden then
@@ -1627,7 +1668,6 @@ function Library:CreateWindow(cfg)
         Root.Visible = true
         SetAnims(true)
         Fire("Open")
-        for _, t in ipairs(Window.Tabs) do if t._Visibility then t:_Visibility() end end
         FadeIn(0.3)
         for _, t in ipairs(Window.Tabs) do
             if t.Selected then
@@ -1723,11 +1763,20 @@ function Library:CreateWindow(cfg)
                 table.clear(l)
             end
         end
-        if Window.Hidden or not Root.Visible or not CanAnimate() then
+        if Window.Hidden or not Root.Visible then
             finalize()
             return
         end
         local T = 0.26
+        for _, t in ipairs(Window.Tabs) do
+            if t.Selected then
+                for i, e in ipairs(t._slots) do
+                    if i <= 10 and e.slot.Parent then
+                        Reveal(e, math.min((i - 1) * 0.02, 0.1), 0.16, 8, true)
+                    end
+                end
+            end
+        end
         HideFloat()
         local base = Root.Position
         Tween(Root, T, {
@@ -2134,7 +2183,6 @@ function Library:CreateWindow(cfg)
         return tabOrder
     end
     local function SelectTab(tab)
-        if Window.Destroyed then return end
         for _, t in ipairs(Window.Tabs) do
             if t ~= tab then
                 t:_Deselect()
@@ -2239,6 +2287,14 @@ function Library:CreateWindow(cfg)
             LayoutOrder = 2,
             Parent = holder,
         })
+        local entry = tab._slots[#tab._slots]
+        if tab.Selected and not Window.Hidden then
+            task.defer(function()
+                if entry and entry.slot.Parent and not Window.Destroyed then
+                    Reveal(entry, 0.02, 0.5, 14)
+                end
+            end)
+        end
         return f, title, desc, row, f, f
     end
     local function Finish(obj, wrap, title, desc, cfg)
@@ -3011,8 +3067,8 @@ function Library:CreateWindow(cfg)
                 local nv = v and true or false
                 local changed = nv ~= state
                 state = nv
-                render(CanAnimate())
-                if changed and CanAnimate() then
+                render(true)
+                if changed then
                     burst()
                     bg.BackgroundColor3 = Color3.fromHex("#1d1e23")
                     Tween(bg, 0.5, { BackgroundColor3 = hov and Theme.ElementHover or Theme.Element }, Q)
@@ -3408,127 +3464,279 @@ function Library:CreateWindow(cfg)
             local open = false
             local openTok = 0
             local query = ""
-            local rows, filtered = {}, {}
-            local ROW, POOL = 33, math.ceil(MAXH / 33) + 2
-            local layout = list:FindFirstChildOfClass("UIListLayout")
-            if layout then layout:Destroy() end
-            list.AutomaticCanvasSize = Enum.AutomaticSize.None
-            empty.Position = UDim2.fromOffset(0, 0)
+            local items = {}
             local function listValues()
                 local out = {}
-                for _, v in ipairs(values) do if selected[v] then out[#out+1] = v end end
+                for _, v in ipairs(values) do
+                    if selected[v] then
+                        table.insert(out, v)
+                    end
+                end
                 return out
             end
             local function updateLabel()
                 local l = listValues()
-                valLabel.Text = #l == 0 and (cfg.Placeholder or "Seleccionar") or table.concat(l, ", ")
-                valLabel.TextColor3 = #l == 0 and Theme.Sub or Theme.Text
+                valLabel.Text = (#l == 0) and (cfg.Placeholder or "Seleccionar") or table.concat(l, ", ")
+                valLabel.TextColor3 = (#l == 0) and Theme.Sub or Theme.Text
             end
             local function fire()
-                if multi then Safe(cfg.Callback, listValues()) else Safe(cfg.Callback, listValues()[1]) end
+                if multi then
+                    Safe(cfg.Callback, listValues())
+                else
+                    Safe(cfg.Callback, listValues()[1])
+                end
             end
-            local function style(row)
-                local on = selected[row.v] == true
-                row.btn.BackgroundColor3 = on and SEL_BG or Theme.Bg
-                row.lab.TextColor3 = on and Theme.Text or Theme.Sub
-                row.lab.Font = on and Fonts.Bold or Fonts.Body
+            local function visibleCount()
+                local c = 0
+                for _, it in ipairs(items) do
+                    if it.shown then
+                        c = c + 1
+                    end
+                end
+                return c
             end
-            local function createRow()
-                local btn = New("TextButton", {Text="", AutoButtonColor=false, Size=UDim2.new(1,-4,0,30),
-                    BackgroundColor3=Theme.Bg, BorderSizePixel=0, Visible=false, Parent=list})
-                Corner(btn, 7)
-                local lab = New("TextLabel", {BackgroundTransparency=1, Position=UDim2.fromOffset(12,0),
-                    Size=UDim2.new(1,-24,1,0), Font=Fonts.Body, TextSize=14, TextColor3=Theme.Sub,
-                    TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd, Parent=btn})
-                local row = {btn=btn, lab=lab}
-                btn.MouseEnter:Connect(function() if row.v ~= nil and not selected[row.v] then btn.BackgroundColor3=HOV_BG end end)
-                btn.MouseLeave:Connect(function() if row.v ~= nil then style(row) end end)
-                btn.Activated:Connect(function()
-                    local v = row.v
-                    if not open or v == nil then return end
-                    if multi then selected[v] = not selected[v] or nil
-                    elseif cfg.AllowNone and selected[v] then selected = {}
-                    else selected = {[v]=true} end
-                    updateLabel()
-                    for _, r in ipairs(rows) do if r.v ~= nil then style(r) end end
-                    fire()
-                    if not multi then obj:Close() end
+            local function height()
+                local c = visibleCount()
+                if c == 0 then
+                    return 33
+                end
+                return math.min(c * 33, MAXH)
+            end
+            local function filter()
+                for _, it in ipairs(items) do
+                    it.shown = query == "" or string.find(string.lower(tostring(it.v)), query, 1, true) ~= nil
+                    it.btn.Visible = it.shown
+                end
+                empty.Visible = visibleCount() == 0
+                if open then
+                    Tween(list, 0.22, { Size = UDim2.new(1, 0, 0, height()) }, Enum.EasingStyle.Quint)
+                end
+            end
+            local function style(it, animate)
+                local on = selected[it.v] == true
+                local t = animate and 0.18 or 0
+                it.lab.Font = on and Fonts.Bold or Fonts.Body
+                Tween(it.btn, t, { BackgroundColor3 = on and SEL_BG or Theme.Bg })
+                Tween(it.lab, t, { TextColor3 = on and Theme.Text or Theme.Sub })
+                Tween(it.lab, t, { Position = UDim2.new(0, 12, 0, 0) })
+            end
+            local function settle(it)
+                Stop(it.btn)
+                Stop(it.lab)
+                it.btn.BackgroundTransparency = 0
+                it.lab.TextTransparency = 0
+                it.lab.Position = UDim2.new(0, 12, 0, 0)
+            end
+            local function enterItem(it, n, tok)
+                Stop(it.btn)
+                Stop(it.lab)
+                it.btn.BackgroundTransparency = 1
+                it.lab.TextTransparency = 1
+                it.lab.Position = UDim2.new(0, 2, 0, 0)
+                task.delay(0.05 + (n - 1) * 0.03, function()
+                    if tok ~= openTok or not open then
+                        settle(it)
+                        style(it, false)
+                        return
+                    end
+                    Tween(it.btn, 0.3, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(it.lab, 0.3, { TextTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(it.lab, 0.36, { Position = UDim2.new(0, 12, 0, 0) }, Enum.EasingStyle.Quint)
+                    style(it, true)
                 end)
-                return row
             end
-            local function paint()
-                if not open then return end
-                local first = math.max(1, math.floor(list.CanvasPosition.Y / ROW)+1)
-                local count = math.min(POOL, #filtered)
-                for i=1,count do if not rows[i] then rows[i]=createRow() end end
-                for i,r in ipairs(rows) do
-                    local index = first+i-1
-                    local v = filtered[index]
-                    r.v = v
-                    r.btn.Visible = v ~= nil
-                    if v ~= nil then
-                        r.btn.Position = UDim2.fromOffset(0,(index-1)*ROW)
-                        r.lab.Text = tostring(v)
-                        style(r)
+            local function makeItem(v, idx)
+                local b = New("TextButton", {
+                    Text = "",
+                    AutoButtonColor = false,
+                    Size = UDim2.new(1, -4, 0, 30),
+                    BackgroundColor3 = Theme.Bg,
+                    BorderSizePixel = 0,
+                    LayoutOrder = idx,
+                    Parent = list,
+                })
+                Corner(b, 7)
+                local lab = New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(0, 12, 0, 0),
+                    Size = UDim2.new(1, -24, 1, 0),
+                    Text = tostring(v),
+                    Font = Fonts.Body,
+                    TextSize = 14,
+                    TextColor3 = Theme.Sub,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Parent = b,
+                })
+                local it = { v = v, btn = b, lab = lab, shown = true }
+                b.MouseEnter:Connect(function()
+                    if selected[v] then
+                        return
+                    end
+                    Tween(b, 0.1, { BackgroundColor3 = HOV_BG })
+                    Tween(lab, 0.14, { Position = UDim2.new(0, 15, 0, 0) })
+                    Tween(lab, 0.12, { TextColor3 = Theme.Text })
+                end)
+                b.MouseLeave:Connect(function()
+                    if selected[v] then
+                        return
+                    end
+                    Tween(b, 0.14, { BackgroundColor3 = Theme.Bg })
+                    Tween(lab, 0.16, { Position = UDim2.new(0, 12, 0, 0) })
+                    Tween(lab, 0.16, { TextColor3 = Theme.Sub })
+                end)
+                b.MouseButton1Click:Connect(function()
+                    if multi then
+                        selected[v] = not selected[v] or nil
+                    elseif cfg.AllowNone and selected[v] then
+                        selected = {}
+                    else
+                        selected = { [v] = true }
+                    end
+                    updateLabel()
+                    for _, o in ipairs(items) do
+                        style(o, true)
+                    end
+                    fire()
+                    if not multi then
+                        local tk = openTok
+                        task.delay(0.09, function()
+                            if tk == openTok then
+                                obj:Close()
+                            end
+                        end)
+                    end
+                end)
+                return it
+            end
+            local function rebuild()
+                for _, it in ipairs(items) do
+                    it.btn:Destroy()
+                end
+                items = {}
+                for i, v in ipairs(values) do
+                    local it = makeItem(v, i)
+                    items[i] = it
+                    style(it, false)
+                end
+                filter()
+            end
+            function obj:IsOpen()
+                return open
+            end
+            function obj:Open()
+                if open then
+                    return
+                end
+                for _, d in ipairs(Window._dd) do
+                    if d ~= obj and d:IsOpen() then
+                        d:Close()
+                    end
+                end
+                open = true
+                openTok = openTok + 1
+                local tok = openTok
+                list.Visible = true
+                if searchable then
+                    search.Visible = true
+                    search.BackgroundTransparency = 1
+                    search.TextTransparency = 1
+                    Tween(search, 0.28, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quint)
+                    Tween(search, 0.28, { TextTransparency = 0 }, Enum.EasingStyle.Quint)
+                end
+                Tween(list, 0.34, { Size = UDim2.new(1, 0, 0, height()) }, Enum.EasingStyle.Quint)
+                Tween(chev, 0.3, { Rotation = 180 }, Enum.EasingStyle.Quint)
+                if rowStroke then
+                    Tween(rowStroke, 0.2, { Transparency = 0.6 })
+                end
+                local n = 0
+                for _, it in ipairs(items) do
+                    if it.shown then
+                        n = n + 1
+                        if n <= 9 then
+                            enterItem(it, n, tok)
+                        else
+                            settle(it)
+                        end
                     end
                 end
             end
-            local function rebuild(reset)
-                if not open then return end
-                filtered = {}
-                for _,v in ipairs(values) do
-                    if query == "" or string.find(string.lower(tostring(v)),query,1,true) then filtered[#filtered+1]=v end
-                end
-                local h = math.min(math.max(#filtered,1)*ROW,MAXH)
-                list.CanvasSize = UDim2.fromOffset(0,math.max(#filtered,1)*ROW)
-                list.Size = UDim2.new(1,0,0,h)
-                empty.Visible = #filtered == 0
-                if reset then list.CanvasPosition = Vector2.new(0,0) end
-                paint()
-            end
-            function obj:IsOpen() return open end
-            function obj:Open()
-                if open then return end
-                for _, d in ipairs(Window._dd) do if d ~= obj and d:IsOpen() then d:Close(true) end end
-                open = true
-                list.Visible = true
-                search.Visible = searchable == true
-                search.BackgroundTransparency = 0
-                search.TextTransparency = 0
-                rebuild(true)
-                Tween(chev,0.15,{Rotation=180})
-                if rowStroke then Tween(rowStroke,0.12,{Transparency=0.6}) end
-            end
             function obj:Close(instant)
-                if not open then return end
-                open = false
-                list.Visible = false; search.Visible = false
-                search.Text = ""; query = ""
-                list.Size = UDim2.new(1,0,0,0)
-                Tween(chev,instant and 0 or 0.15,{Rotation=0})
-                if rowStroke then Tween(rowStroke,instant and 0 or 0.12,{Transparency=0.88}) end
-            end
-            function obj:Toggle() if open then self:Close() else self:Open() end end
-            function obj:Set(v,silent)
-                setDefault(v); updateLabel(); paint()
-                if not silent then fire() end
-            end
-            function obj:Get() if multi then return listValues() end return listValues()[1] end
-            function obj:Refresh(newValues,keep)
-                local nextValues = newValues or {}
-                local same = #values == #nextValues
-                if same then
-                    for i, v in ipairs(values) do if v ~= nextValues[i] then same = false; break end end
+                if not open then
+                    return
                 end
-                if same and keep then return end
-                values = nextValues
-                if not keep then selected={} end
-                updateLabel(); rebuild(not same)
+                open = false
+                openTok = openTok + 1
+                local tok = openTok
+                local function done()
+                    if open or tok ~= openTok then
+                        return
+                    end
+                    list.Visible = false
+                    search.Visible = false
+                    search.Text = ""
+                    for _, it in ipairs(items) do
+                        settle(it)
+                    end
+                end
+                if rowStroke then
+                    Tween(rowStroke, instant and 0 or 0.2, { Transparency = 0.88 })
+                end
+                if instant then
+                    Stop(list)
+                    Stop(chev)
+                    chev.Rotation = 0
+                    list.Size = UDim2.new(1, 0, 0, 0)
+                    done()
+                    return
+                end
+                Tween(search, 0.12, { BackgroundTransparency = 1 })
+                Tween(search, 0.12, { TextTransparency = 1 })
+                Tween(list, 0.26, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint)
+                Tween(chev, 0.26, { Rotation = 0 }, Enum.EasingStyle.Quint)
+                task.delay(0.27, done)
             end
-            function obj:Select(v,silent) self:Set(v,silent) end
-            search:GetPropertyChangedSignal("Text"):Connect(function() query=string.lower(search.Text); rebuild(true) end)
-            list:GetPropertyChangedSignal("CanvasPosition"):Connect(paint)
+            function obj:Toggle()
+                if open then
+                    obj:Close()
+                else
+                    obj:Open()
+                end
+            end
+            function obj:Set(v, silent)
+                setDefault(v)
+                updateLabel()
+                for _, it in ipairs(items) do
+                    style(it, true)
+                end
+                if not silent then
+                    fire()
+                end
+            end
+            function obj:Get()
+                if multi then
+                    return listValues()
+                end
+                return listValues()[1]
+            end
+            function obj:Refresh(newValues, keep)
+                values = newValues or {}
+                if not keep then
+                    selected = {}
+                end
+                updateLabel()
+                rebuild()
+            end
+            obj.Select = function(_, v, silent)
+                obj:Set(v, silent)
+            end
+            search:GetPropertyChangedSignal("Text"):Connect(function()
+                query = string.lower(search.Text)
+                filter()
+                list.CanvasPosition = Vector2.new(0, 0)
+            end)
             updateLabel()
+            rebuild()
             f.MouseEnter:Connect(function()
                 Tween(bg, 0.12, { BackgroundColor3 = Theme.ElementHover })
                 if rowStroke then
@@ -4022,7 +4230,7 @@ function Library:CreateWindow(cfg)
                 local t = anim and 0.3 or 0
                 Tween(sPlay, t, { Scale = state.playing and 0 or 1 }, state.playing and Q or B)
                 Tween(sPause, t, { Scale = state.playing and 1 or 0 }, state.playing and B or Q)
-                eq.set(state.playing and self:IsVisible())
+                eq.set(state.playing)
                 Tween(coverStroke, 0.3, { Transparency = state.playing and 0.4 or 0.85 })
                 kicker.Text = state.playing and "AHORA SUENA" or "EN PAUSA"
             end
@@ -4202,7 +4410,6 @@ function Library:CreateWindow(cfg)
             end)
             obj:SetTrack({ Title = cfg.Title, Artist = cfg.Artist, Cover = cfg.Cover, Duration = cfg.Duration })
             renderPlay(false)
-            table.insert(self._visibleCallbacks, function(visible) eq.set(visible and state.playing) end)
             renderModes()
             renderVol(false)
             return Finish(obj, wrap, title, desc, cfg)
@@ -4240,7 +4447,7 @@ function Library:CreateWindow(cfg)
                 Tween(r.ttl, t, { TextColor3 = on and Theme.Accent or Theme.Text })
                 r.num.Visible = not on
                 r.eq.frame.Visible = on
-                r.eq.set(on and playing and self:IsVisible())
+                r.eq.set(on and playing)
             end
             local function build()
                 for _, r in ipairs(rows) do
@@ -4356,7 +4563,6 @@ function Library:CreateWindow(cfg)
                 list.Visible = #tracks > 0
             end
             function obj:SetCurrent(i, isPlaying)
-                if current == i and playing == (isPlaying == true) then return end
                 current = i
                 playing = isPlaying and true or false
                 for _, r in ipairs(rows) do
@@ -4374,7 +4580,7 @@ function Library:CreateWindow(cfg)
                 playing = isPlaying and true or false
                 local r = rows[current or 0]
                 if r then
-                    r.eq.set(playing and self:IsVisible())
+                    r.eq.set(playing)
                 end
             end
             function obj:GetCurrent()
@@ -4387,9 +4593,6 @@ function Library:CreateWindow(cfg)
             tracks = cfg.Tracks or {}
             current = cfg.Current
             build()
-            table.insert(self._visibleCallbacks, function(visible)
-                for _, r in ipairs(rows) do r.eq.set(visible and r.i == current and playing) end
-            end)
             return Finish(obj, wrap, title, desc, cfg)
         end
         function Tab:ToggleKeybind(cfg)
@@ -4492,6 +4695,7 @@ function Library:CreateWindow(cfg)
                 selected = i
                 refresh()
                 if not silent then
+                    items[i]._fired = true
                     Safe(cfg.Callback, i, items[i])
                 end
             end
@@ -4501,61 +4705,6 @@ function Library:CreateWindow(cfg)
             function obj:Destroy()
                 box:Destroy()
             end
-            local galleryTab, page = self, self.Page
-            local loading, destroyed = false, false
-            local pending = {}
-            local function visible()
-                return not destroyed and galleryTab:IsVisible() and box.Visible
-            end
-            local function onScreen(image)
-                local a, size = image.AbsolutePosition, image.AbsoluteSize
-                local b, bounds = page.AbsolutePosition, page.AbsoluteSize
-                return size.X > 0 and size.Y > 0 and bounds.X > 0 and bounds.Y > 0
-                    and a.X + size.X > b.X and a.X < b.X + bounds.X
-                    and a.Y + size.Y > b.Y and a.Y < b.Y + bounds.Y
-            end
-            local function loadVisible()
-                if loading or not visible() then return end
-                loading = true
-                task.defer(function()
-                    task.wait() 
-                    while visible() do
-                        local count, now = 0, os.clock()
-                        for cell, started in pairs(pending) do
-                            if not cell.image.Parent or cell.image.IsLoaded or now - started >= 8 then
-                                pending[cell] = nil
-                            else
-                                count = count + 1
-                            end
-                        end
-                        if count < 2 then
-                            for _, cell in ipairs(cells) do
-                                if count >= 2 then break end
-                                if not cell.requested and onScreen(cell.image) then
-                                    cell.requested = true
-                                    local id = tostring(cell.source or ""):match("^%s*(%d+)%s*$")
-                                    if id then
-                                        cell.image.Image = Thumbnail(id, 150)
-                                    else
-                                        SetImage(cell.image, cell.source)
-                                    end
-                                    pending[cell] = now
-                                    count = count + 1
-                                end
-                            end
-                        end
-                        if count == 0 then break end
-                        task.wait(0.1)
-                    end
-                    loading = false
-                end)
-            end
-            box.Destroying:Connect(function() destroyed = true; table.clear(pending) end)
-            table.insert(galleryTab._visibleCallbacks, loadVisible)
-            Conn(page:GetPropertyChangedSignal("CanvasPosition"), loadVisible)
-            Conn(page:GetPropertyChangedSignal("AbsoluteSize"), loadVisible)
-            Conn(box:GetPropertyChangedSignal("AbsolutePosition"), loadVisible)
-            Conn(box:GetPropertyChangedSignal("AbsoluteSize"), loadVisible)
             for i, item in ipairs(items) do
                 if type(item) ~= "table" then
                     item = { Image = item }
@@ -4590,13 +4739,25 @@ function Library:CreateWindow(cfg)
                     Text = tostring(item.Name or ("#" .. i)),
                     Parent = cell,
                 })
-                cells[i] = { stroke = stroke, label = label, image = img, source = item.Image }
+                cells[i] = { stroke = stroke, label = label }
+                local rawId = tostring(item.Image or ""):match("^%s*(%d+)%s*$")
+                if rawId then
+                    img.Image = "rbxthumb://type=Asset&id=" .. rawId .. "&w=150&h=150"
+                end
+                LoadImageId(item.Image, function(url)
+                    item.Url = url
+                    if img.Parent and not (rawId and tostring(url):find("^rbxthumb://")) then
+                        SetImage(img, url)
+                    end
+                    if item._fired and selected == i then
+                        Safe(cfg.Callback, i, item)
+                    end
+                end)
                 img.Activated:Connect(function()
                     obj:Select(i)
                 end)
             end
             refresh()
-            loadVisible()
             return obj
         end
         function Tab:Group(cfg)
@@ -4734,140 +4895,9 @@ function Library:CreateWindow(cfg)
             return G
         end
     end
-    local function DeferTabControls(tab)
-        local pending = {}
-        local methods = {"Section", "Divider", "Space", "Paragraph", "Button", "Toggle", "Slider", "Dropdown", "Colorpicker", "ColorPicker", "Gallery", "MusicPlayer", "TrackList"}
-        local mounted = false
-        function tab:_Mount()
-            if mounted or Window.Destroyed then return end
-            mounted = true
-            InstantDepth = InstantDepth + 1
-            local lastOrder = self._order
-            for _, build in ipairs(pending) do
-                local ok, err = pcall(build)
-                if not ok then warn("[NEXVYR UI] " .. tostring(err)) end
-            end
-            self._order = lastOrder
-            table.clear(pending)
-            InstantDepth = InstantDepth - 1
-        end
-        for _, kind in ipairs(methods) do
-            local create = tab[kind]
-            if type(create) == "function" then
-                tab[kind] = function(self, options, ...)
-                    if mounted then return create(self, options, ...) end
-                    if type(options) == "table" and options.Key ~= nil then return create(self, options, ...) end
-                    self._order = self._order + 1
-                    local order = self._order
-                    local args = table.pack(...)
-                    local c = type(options) == "table" and table.clone(options) or options
-                    local config = type(c) == "table" and c or {}
-                    local actual, destroyed = nil, false
-                    local value, selection, values, updates = nil, {}, config.Values or {}, {}
-                    local proxy = {}
-                    local function selectedValues()
-                        local result = {}
-                        for _, v in ipairs(values) do if selection[v] then result[#result + 1] = v end end
-                        if config.Multi then return result end
-                        return result[1]
-                    end
-                    local function setSelection(v)
-                        selection = {}
-                        if type(v) == "table" then for _, x in ipairs(v) do selection[x] = true end
-                        elseif v ~= nil then selection[v] = true end
-                    end
-                    local vt = type(config.Value) == "table" and config.Value or {}
-                    local min, max, step = vt.Min or config.Min or 0, vt.Max or config.Max or 100, config.Step or 1
-                    if kind == "Toggle" then value = config.Value == true or config.Default == true
-                    elseif kind == "Slider" then value = math.clamp(vt.Default or (type(config.Value) == "number" and config.Value) or config.Default or min, min, max)
-                    elseif kind == "Dropdown" then setSelection(config.Value ~= nil and config.Value or config.Default)
-                    elseif kind == "Colorpicker" or kind == "ColorPicker" then value = config.Default or Color3.fromRGB(255,255,255)
-                    elseif kind == "Gallery" then value = tonumber(config.Selected) or 1 end
-                    function proxy:Get()
-                        if actual then return actual:Get() end
-                        if kind == "Dropdown" then return selectedValues() end
-                        return value
-                    end
-                    function proxy:Set(v, silent)
-                        if destroyed then return end
-                        if actual then return actual:Set(v, silent) end
-                        if kind == "Toggle" then value = v and true or false
-                        elseif kind == "Slider" then
-                            v = math.clamp(math.floor((v-min)/step+0.5)*step+min,min,max)
-                            if value == v then return end
-                            value = v
-                        elseif kind == "Dropdown" then setSelection(v); v = selectedValues()
-                        else value = v end
-                        if not silent then
-                            if kind == "Dropdown" then Safe(config.Callback, v) else Safe(config.Callback, value) end
-                        end
-                    end
-                    function proxy:Select(v, silent)
-                        if destroyed then return end
-                        if actual then return actual:Select(v, silent) end
-                        if kind == "Gallery" then
-                            v = tonumber(v)
-                            local item = v and (config.Items or {})[v]
-                            if not item then return end
-                            value = v
-                            if not silent then Safe(config.Callback, v, item) end
-                        else self:Set(v, silent) end
-                    end
-                    function proxy:Refresh(newValues, keep)
-                        if destroyed then return end
-                        if actual then return actual:Refresh(newValues, keep) end
-                        if kind == "Dropdown" then values = newValues or {}; if not keep then selection = {} end
-                        else updates.Refresh = table.pack(newValues, keep) end
-                    end
-                    function proxy:Destroy()
-                        destroyed = true
-                        if actual and actual.Destroy then actual:Destroy() end
-                    end
-                    for _, name in ipairs({"SetTitle","SetDesc","SetVisible","SetSubtitle","SetTrack","SetPlaying","SetProgress","SetCurrent","SetVolume","SetShuffle","SetRepeat","Lock","Unlock"}) do
-                        proxy[name] = function(_, ...)
-                            if destroyed then return end
-                            if actual then if actual[name] then return actual[name](actual, ...) end; return end
-                            updates[name] = table.pack(...)
-                        end
-                    end
-                    table.insert(pending, function()
-                        if destroyed then return end
-                        self._order = order - 1
-                        local callback = config.Callback
-                        if kind == "Toggle" then config.Value = false; config.Default = false; config.Callback = nil
-                        elseif kind == "Slider" then config.Value = {Min=min,Max=max,Default=value}
-                        elseif kind == "Dropdown" then config.Values = values; config.Value = nil; config.Default = nil
-                        elseif kind == "Gallery" then config.Selected = value
-                        elseif kind == "Colorpicker" or kind == "ColorPicker" then config.Default = value end
-                        actual = create(self, c, table.unpack(args, 1, args.n))
-                        if kind == "Toggle" then
-                            config.Callback = callback
-                            actual:Set(value, true)
-                            for i = #Window._toggles, 1, -1 do
-                                if Window._toggles[i] == actual then table.remove(Window._toggles, i); break end
-                            end
-                        elseif kind == "Dropdown" then
-                            local raw = {}; for v in pairs(selection) do raw[#raw+1] = v end
-                            actual:Set(raw, true)
-                        end
-                        for _, name in ipairs({"Refresh","SetTitle","SetDesc","SetVisible","SetSubtitle","SetTrack","SetVolume","SetShuffle","SetRepeat","SetPlaying","SetCurrent","SetProgress","Lock","Unlock"}) do
-                            local a = updates[name]
-                            if a and actual and actual[name] then actual[name](actual, table.unpack(a, 1, a.n)) end
-                        end
-                        table.clear(updates)
-                    end)
-                    if kind == "Toggle" then
-                        table.insert(Window._toggles, proxy)
-                        if value then Safe(config.Callback, true) end
-                    end
-                    return proxy
-                end
-            end
-        end
-    end
     local function CreateTab(cfg, parent, nextOrder)
         cfg = type(cfg) == "string" and { Title = cfg } or cfg or {}
-        local Tab = { _order = 0, Selected = false, Locked = cfg.Locked == true, _slots = {}, _tok = 0, _visibleCallbacks = {} }
+        local Tab = { _order = 0, Selected = false, Locked = cfg.Locked == true, _slots = {}, _tok = 0 }
         local btn = New("TextButton", {
             Name = cfg.Title or "Tab",
             Text = "",
@@ -4995,31 +5025,41 @@ function Library:CreateWindow(cfg)
         end
         Tab.Page = Page
         Tab.Scroller = Page
-        function Tab:IsVisible() return self.Selected and not Window.Hidden and not Window._booting and not Window.Destroyed end
-        function Tab:_Visibility()
-            for _, callback in ipairs(self._visibleCallbacks) do pcall(callback, self:IsVisible()) end
-        end
-        function Tab:_Replay()
+        local ENTER_MAX = 12
+        function Tab:_Replay(base)
+            for i, e in ipairs(self._slots) do
+                if e.slot and e.slot.Parent then
+                    if i <= ENTER_MAX then
+                        Reveal(e, (base or 0) + math.min((i - 1) * 0.045, 0.45), 0.5, 14)
+                    elseif e._rv then
+                        e._rv()
+                    end
+                end
+            end
         end
         function Tab:_Select()
             if self.Selected then
                 return
             end
             self.Selected = true
-            if self._Mount then self:_Mount() end
             Tween(TabBg, 0.2, { BackgroundTransparency = 0.86 })
             Tween(label, 0.15, { TextColor3 = Theme.Text, Position = UDim2.new(0, labelX, 0, labelY) })
             if chip then
                 Tween(iconImg, 0.15, { ImageColor3 = Theme.Text })
             end
             Page.Visible = true
-            if self._Visibility then self:_Visibility() end
+            self:_Replay(Window._booting and 0.14 or 0.03)
         end
         function Tab:_Deselect()
             if not self.Selected then
                 return
             end
             self.Selected = false
+            for _, e in ipairs(self._slots) do
+                if e._rv then
+                    e._rv()
+                end
+            end
             for _, d in ipairs(Window._dd) do
                 d:Close(true)
             end
@@ -5030,7 +5070,6 @@ function Library:CreateWindow(cfg)
                 Tween(iconImg, 0.15, { ImageColor3 = Theme.Sub })
             end
             Page.Visible = false
-            if self._Visibility then self:_Visibility() end
         end
         function Tab:Select()
             SelectTab(self)
@@ -5076,12 +5115,11 @@ function Library:CreateWindow(cfg)
             SelectTab(Tab)
         end)
         AttachElements(Tab)
-        if Window._lazyTabs and cfg.Lazy ~= false then DeferTabControls(Tab) end
         if Tab.Locked then
             Tab:Lock()
         end
         table.insert(Window.Tabs, Tab)
-        if #Window.Tabs == 1 and not cfg.DeferSelect and not Window._deferOpen then
+        if #Window.Tabs == 1 then
             task.defer(function()
                 SelectTab(Tab)
             end)
@@ -5307,16 +5345,13 @@ function Library:CreateWindow(cfg)
         end
         return Section
     end
-    function Window:FinishInitialization(tab)
-        if Window.Destroyed or not Window._booting then return end
-        if tab then Window:SelectTab(tab) elseif Window.Tabs[1] then Window:SelectTab(Window.Tabs[1]) end
+    Window._booting = true
+    task.defer(function()
+        FadeIn(0.35)
+    end)
+    task.delay(0.5, function()
         Window._booting = false
-        Booting = false
-        Root.Visible = not Window.Hidden
-        if not Window.Hidden then FadeIn(MotionEnabled and 0.22 or 0) end
-        for _, t in ipairs(Window.Tabs) do if t._Visibility then t:_Visibility() end end
-    end
-    if not Window._deferOpen then task.defer(function() Window:FinishInitialization() end) end
+    end)
     return Window
 end
 return Library
