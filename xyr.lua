@@ -5026,10 +5026,12 @@ function Library:CreateWindow(cfg)
             local function refresh()
                 for i, c in ipairs(cells) do
                     local on = i == selected
-                    c.stroke.Color = on and picked or Color3.fromRGB(255, 255, 255)
-                    c.stroke.Transparency = on and 0 or 0.8
-                    c.stroke.Thickness = on and 3 or 1.5
-                    c.label.TextColor3 = on and picked or Theme.Sub
+                    Tween(c.stroke, 0.22, {
+                        Color = on and picked or Color3.fromRGB(255, 255, 255),
+                        Transparency = on and 0 or 0.8,
+                        Thickness = on and 3 or 1.5,
+                    })
+                    Tween(c.label, 0.2, { TextColor3 = on and picked or Theme.Sub })
                 end
             end
             function obj:Select(i, silent)
@@ -5114,6 +5116,8 @@ function Library:CreateWindow(cfg)
                     AutoButtonColor = false,
                     BackgroundColor3 = Theme.Element,
                     BorderSizePixel = 0,
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromOffset(tile / 2, tile / 2),
                     Size = UDim2.fromOffset(tile, tile),
                     Image = "",
                     ScaleType = Enum.ScaleType.Crop,
@@ -5139,6 +5143,26 @@ function Library:CreateWindow(cfg)
                     Parent = cell,
                 })
                 cells[i] = { stroke = stroke, label = label, image = img, source = item.Image }
+                table.insert(galleryTab._slots, { slot = box, inner = img, stroke = stroke, title = label, image = img })
+                local sc = New("UIScale", { Scale = 1, Parent = img })
+                img.MouseEnter:Connect(function()
+                    Tween(sc, 0.2, { Scale = 1.04 })
+                    if i ~= selected then
+                        Tween(stroke, 0.14, { Transparency = 0.5 })
+                    end
+                end)
+                img.MouseLeave:Connect(function()
+                    Tween(sc, 0.2, { Scale = 1 })
+                    if i ~= selected then
+                        Tween(stroke, 0.18, { Transparency = 0.8 })
+                    end
+                end)
+                img.MouseButton1Down:Connect(function()
+                    Tween(sc, 0.06, { Scale = 0.94 })
+                end)
+                img.MouseButton1Up:Connect(function()
+                    Tween(sc, 0.2, { Scale = 1.04 }, Enum.EasingStyle.Back)
+                end)
                 img.Activated:Connect(function()
                     obj:Select(i)
                 end)
@@ -5567,12 +5591,15 @@ function Library:CreateWindow(cfg)
                 local inner = e.inner
                 if inner and inner.Parent and e.slot.Visible then
                     n = n + 1
-                    if n > 14 then
+                    if n > 24 then
                         break
                     end
                     local fades = { { inner, "BackgroundTransparency" } }
                     if e.stroke then
                         fades[#fades + 1] = { e.stroke, "Transparency" }
+                    end
+                    if e.image then
+                        fades[#fades + 1] = { e.image, "ImageTransparency" }
                     end
                     if e.title then
                         fades[#fades + 1] = { e.title, "TextTransparency" }
