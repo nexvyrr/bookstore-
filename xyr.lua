@@ -311,6 +311,49 @@ local function Stroke(o, tr, th)
         Parent = o,
     })
 end
+local function FadeImage(img)
+    local st = { armed = true, ready = false, tok = 0 }
+    img.ImageTransparency = 1
+    local function show()
+        if st.armed and st.ready and img.Parent then
+            Tween(img, 0.5, { ImageTransparency = 0 }, Enum.EasingStyle.Quint)
+        end
+    end
+    function st.watch()
+        st.ready = false
+        if st.armed then
+            Stop(img)
+            img.ImageTransparency = 1
+        end
+        task.spawn(function()
+            local waited = 0
+            while img.Parent and waited < 10 and not (img.Image ~= "" and img.IsLoaded) do
+                waited = waited + 0.1
+                task.wait(0.1)
+            end
+            if not img.Parent then
+                return
+            end
+            st.ready = true
+            show()
+        end)
+    end
+    function st.reveal(delay)
+        st.tok = st.tok + 1
+        local my = st.tok
+        st.armed = false
+        Stop(img)
+        img.ImageTransparency = 1
+        task.delay((delay or 0) + 0.12, function()
+            if st.tok ~= my then
+                return
+            end
+            st.armed = true
+            show()
+        end)
+    end
+    return st
+end
 local function Equalizer(parent, h)
     local holder = New("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(13, h), Parent = parent })
     local bars, tws = {}, {}
@@ -1050,7 +1093,7 @@ function Library:CreateWindow(cfg)
     local MainStroke = New("UIStroke", {
         Color = Theme.Text,
         Thickness = 1.2,
-        Transparency = 0,
+        Transparency = 1,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         Parent = Main,
     })
@@ -1765,6 +1808,7 @@ function Library:CreateWindow(cfg)
     local function StopFade()
         Stop(Root)
         Stop(Main)
+        Stop(MainStroke)
         Stop(Shadow)
         Stop(Pill)
     end
@@ -1777,6 +1821,7 @@ function Library:CreateWindow(cfg)
         Root.Position = UDim2.new(base.X.Scale, base.X.Offset, base.Y.Scale, base.Y.Offset + 26)
         Tween(Root, t, { Position = base }, Enum.EasingStyle.Quint)
         Tween(Main, t * 0.7, { GroupTransparency = 0 }, Enum.EasingStyle.Sine)
+        Tween(MainStroke, t * 0.7, { Transparency = 0 }, Enum.EasingStyle.Sine)
         Tween(Shadow, t, { ImageTransparency = SHADOW }, Enum.EasingStyle.Sine)
         Tween(Pill, t, { BackgroundTransparency = PILL })
         fadeBusy = true
@@ -1786,6 +1831,7 @@ function Library:CreateWindow(cfg)
             end
             fadeBusy = false
             Main.GroupTransparency = 0
+            MainStroke.Transparency = 0
             Shadow.ImageTransparency = SHADOW
             Root.Position = base
         end)
@@ -1799,6 +1845,7 @@ function Library:CreateWindow(cfg)
             Position = UDim2.new(restPos.X.Scale, restPos.X.Offset, restPos.Y.Scale, restPos.Y.Offset + 18),
             }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
         Tween(Main, t, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+        Tween(MainStroke, t * 0.8, { Transparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
         Tween(Shadow, t, { ImageTransparency = 1 }, Enum.EasingStyle.Sine)
         Tween(Pill, t * 0.6, { BackgroundTransparency = 1 })
     end
@@ -1824,6 +1871,7 @@ function Library:CreateWindow(cfg)
             end
             StopFade()
             Main.GroupTransparency = 1
+            MainStroke.Transparency = 1
             Shadow.ImageTransparency = 1
             Pill.BackgroundTransparency = 1
             if restPos then
@@ -1953,6 +2001,7 @@ function Library:CreateWindow(cfg)
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         Tween(UIS, T, { Scale = UIS.Scale * 0.95 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         Tween(Main, T * 0.9, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+        Tween(MainStroke, T * 0.7, { Transparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
         Tween(Shadow, T, { ImageTransparency = 1 }, Enum.EasingStyle.Sine)
         Tween(Pill, T * 0.6, { BackgroundTransparency = 1 })
         task.delay(T + 0.02, finalize)
@@ -3719,6 +3768,8 @@ function Library:CreateWindow(cfg)
             local HOV_BG = Color3.fromHex("#111113")
             local f, title, desc, row, bg, wrap = ElementBase(self, cfg, 160)
             local rowStroke = bg:FindFirstChildOfClass("UIStroke")
+            local fl = f:FindFirstChildOfClass("UIListLayout")
+            local basePad = fl and fl.Padding or UDim.new(0, 8)
             local hit = New("TextButton", {
                 Text = "",
                 AutoButtonColor = false,
@@ -3747,9 +3798,19 @@ function Library:CreateWindow(cfg)
                 Parent = row,
             })
             BuildIcon(chev, "chevron")
+            local drop = New("Frame", {
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, 0, 0, 0),
+                ClipsDescendants = true,
+                Visible = false,
+                LayoutOrder = 2,
+                Parent = f,
+            })
             local search = New("TextBox", {
                 BackgroundColor3 = Theme.Bg,
                 BorderSizePixel = 0,
+                Position = UDim2.fromOffset(0, 8),
                 Size = UDim2.new(1, 0, 0, 30),
                 Text = "",
                 PlaceholderText = "Buscar...",
@@ -3760,13 +3821,13 @@ function Library:CreateWindow(cfg)
                 ClearTextOnFocus = false,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 Visible = false,
-                LayoutOrder = 2,
-                Parent = f,
+                Parent = drop,
             })
             Corner(search, 8)
             Stroke(search, 0.9)
             New("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9), Parent = search })
             local list = New("ScrollingFrame", {
+                Position = UDim2.fromOffset(0, 8),
                 Size = UDim2.new(1, 0, 0, 0),
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
@@ -3775,9 +3836,7 @@ function Library:CreateWindow(cfg)
                 CanvasSize = UDim2.new(),
                 AutomaticCanvasSize = Enum.AutomaticSize.None,
                 ClipsDescendants = true,
-                Visible = false,
-                LayoutOrder = 3,
-                Parent = f,
+                Parent = drop,
             })
             New("UIListLayout", { Padding = UDim.new(0, GAP), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
             local empty = New("TextLabel", {
@@ -3796,6 +3855,16 @@ function Library:CreateWindow(cfg)
             local tok = 0
             local query = ""
             local cache, shown, rowTws = {}, {}, {}
+            local function noteGap()
+                local n = NoteRefs[f]
+                return (n and n.box.Visible) and 8 or 0
+            end
+            local function listY()
+                return searchable == true and 46 or 8
+            end
+            local function totalH(h)
+                return noteGap() + listY() + h
+            end
             local function listValues()
                 local out = {}
                 for _, v in ipairs(values) do
@@ -3950,6 +4019,10 @@ function Library:CreateWindow(cfg)
                     tw:Play()
                 end
             end
+            local function resize(h, t)
+                Tween(list, t, { Size = UDim2.new(1, 0, 0, h) }, Enum.EasingStyle.Quint)
+                Tween(drop, t, { Size = UDim2.new(1, 0, 0, totalH(h)) }, Enum.EasingStyle.Quint)
+            end
             function obj:IsOpen()
                 return open
             end
@@ -3973,11 +4046,17 @@ function Library:CreateWindow(cfg)
                 local h = refilter()
                 list.CanvasPosition = Vector2.new(0, 0)
                 search.Visible = searchable == true
-                if CanAnimate() and not list.Visible then
-                    list.Size = UDim2.new(1, 0, 0, 0)
+                list.Position = UDim2.fromOffset(0, listY())
+                list.Size = UDim2.new(1, 0, 0, h)
+                if fl then
+                    fl.Padding = UDim.new(0, 0)
                 end
-                list.Visible = true
-                Tween(list, 0.28, { Size = UDim2.new(1, 0, 0, h) }, Enum.EasingStyle.Quint)
+                if not drop.Visible then
+                    Stop(drop)
+                    drop.Size = UDim2.new(1, 0, 0, noteGap())
+                    drop.Visible = true
+                end
+                Tween(drop, 0.28, { Size = UDim2.new(1, 0, 0, totalH(h)) }, Enum.EasingStyle.Quint)
                 settleRows()
                 revealRows()
                 Tween(chev, 0.2, { Rotation = 180 })
@@ -3993,7 +4072,6 @@ function Library:CreateWindow(cfg)
                 tok = tok + 1
                 local my = tok
                 settleRows()
-                search.Visible = false
                 search.Text = ""
                 query = ""
                 local quick = instant or not CanAnimate()
@@ -4001,15 +4079,23 @@ function Library:CreateWindow(cfg)
                 if rowStroke then
                     Tween(rowStroke, quick and 0 or 0.12, { Transparency = 0.88 })
                 end
+                local function finish()
+                    drop.Visible = false
+                    search.Visible = false
+                    if fl then
+                        fl.Padding = basePad
+                    end
+                end
                 if quick then
+                    Stop(drop)
                     Stop(list)
-                    list.Size = UDim2.new(1, 0, 0, 0)
-                    list.Visible = false
+                    drop.Size = UDim2.new(1, 0, 0, noteGap())
+                    finish()
                 else
-                    Tween(list, 0.2, { Size = UDim2.new(1, 0, 0, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-                    task.delay(0.22, function()
+                    Tween(drop, 0.26, { Size = UDim2.new(1, 0, 0, noteGap()) }, Enum.EasingStyle.Quint)
+                    task.delay(0.28, function()
                         if tok == my and not open then
-                            list.Visible = false
+                            finish()
                         end
                     end)
                 end
@@ -4061,7 +4147,7 @@ function Library:CreateWindow(cfg)
                     for _, r in pairs(cache) do
                         styleRow(r, true)
                     end
-                    Tween(list, 0.18, { Size = UDim2.new(1, 0, 0, refilter()) })
+                    resize(refilter(), 0.18)
                 end
             end
             function obj:Select(v, silent)
@@ -4074,7 +4160,7 @@ function Library:CreateWindow(cfg)
                 query = string.lower(search.Text)
                 local h = refilter()
                 list.CanvasPosition = Vector2.new(0, 0)
-                Tween(list, 0.15, { Size = UDim2.new(1, 0, 0, h) })
+                resize(h, 0.15)
             end)
             hit.MouseEnter:Connect(function()
                 Tween(bg, 0.12, { BackgroundColor3 = Theme.ElementHover })
@@ -4962,34 +5048,46 @@ function Library:CreateWindow(cfg)
             elseif type(cfg.AspectRatio) == "number" then
                 ratio = cfg.AspectRatio
             end
-            local img = New("ImageLabel", {
-                BackgroundColor3 = Theme.Element,
+            local slot = New("Frame", {
+                Name = "Slot",
+                BackgroundTransparency = 1,
                 BorderSizePixel = 0,
                 Size = UDim2.new(1, 0, 0, 120),
-                Image = "",
-                ScaleType = Enum.ScaleType.Crop,
                 LayoutOrder = self._order,
                 Parent = self.Page,
             })
+            slot:SetAttribute("NexSlot", true)
+            local img = New("ImageLabel", {
+                BackgroundColor3 = Theme.Element,
+                BorderSizePixel = 0,
+                Size = UDim2.fromScale(1, 1),
+                Image = "",
+                ScaleType = Enum.ScaleType.Crop,
+                Parent = slot,
+            })
             Corner(img, cfg.Radius or 12)
-            Stroke(img, 0.92)
+            local st = Stroke(img, 0.92)
+            local fx = FadeImage(img)
             SetImage(img, cfg.Image)
-            img:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-                local w = img.AbsoluteSize.X
+            fx.watch()
+            table.insert(self._slots, { slot = slot, inner = img, stroke = st, reveal = fx.reveal })
+            slot:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+                local w = slot.AbsoluteSize.X
                 local sc = UIS.Scale
                 if w > 0 then
                     local h = math.floor(w / sc / ratio)
-                    if math.abs(img.Size.Y.Offset - h) > 1 then
-                        img.Size = UDim2.new(1, 0, 0, h)
+                    if math.abs(slot.Size.Y.Offset - h) > 1 then
+                        slot.Size = UDim2.new(1, 0, 0, h)
                     end
                 end
             end)
             return {
                 Set = function(_, src)
                     SetImage(img, src)
+                    fx.watch()
                 end,
                 Destroy = function()
-                    img:Destroy()
+                    slot:Destroy()
                 end,
             }
         end
@@ -5089,6 +5187,7 @@ function Library:CreateWindow(cfg)
                                     else
                                         SetImage(cell.image, cell.source)
                                     end
+                                    cell.fx.watch()
                                     pending[cell] = now
                                     count = count + 1
                                 end
@@ -5142,8 +5241,9 @@ function Library:CreateWindow(cfg)
                     Text = tostring(item.Name or ("#" .. i)),
                     Parent = cell,
                 })
-                cells[i] = { stroke = stroke, label = label, image = img, source = item.Image }
-                table.insert(galleryTab._slots, { slot = box, inner = img, stroke = stroke, title = label, image = img })
+                local fx = FadeImage(img)
+                cells[i] = { stroke = stroke, label = label, image = img, source = item.Image, fx = fx }
+                table.insert(galleryTab._slots, { slot = box, inner = img, stroke = stroke, title = label, reveal = fx.reveal })
                 local sc = New("UIScale", { Scale = 1, Parent = img })
                 img.MouseEnter:Connect(function()
                     Tween(sc, 0.2, { Scale = 1.04 })
@@ -5607,7 +5707,11 @@ function Library:CreateWindow(cfg)
                     if e.desc then
                         fades[#fades + 1] = { e.desc, "TextTransparency" }
                     end
-                    self._rc[#self._rc + 1] = SlideIn(inner, fades, (extra or 0) + (n - 1) * 0.04, 26, 0.42)
+                    local delay = (extra or 0) + (n - 1) * 0.04
+                    self._rc[#self._rc + 1] = SlideIn(inner, fades, delay, 26, 0.42)
+                    if e.reveal then
+                        e.reveal(delay)
+                    end
                 end
             end
         end
